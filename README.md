@@ -58,7 +58,7 @@ Average conditional entropy `H̄` (Eq. 4), cross-entropy code rate `R` (Eq. 5), 
 
 | Dataset / Split | Mean Entropy H̄ (`WW`, bits/sample) | Cross-Entropy R (`WW`, bits/sample) | Cross-Entropy R (`W_wo` / `W_w`, bits/sample) | Raw Arithmetic Bitrate (`WW`, kb/s) | Active Arithmetic Bitrate (`WW`, kb/s) | Lossless Match Rate |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Paper Reported (WSJ0, Sec. 3.2, 60-layer conditioned WW)** | 2.61 | 2.62 (2.65 Eq. 3 gen. rate, ~42 kb/s) | — | — | ~42.0 | — |
+| **Paper Reported (WSJ0, Sec. 3.2, conditioned WW)** | 2.61 | 2.62 (2.65 Eq. 3 gen. rate, ~42 kb/s) | — | — | ~42.0 | — |
 | **Reproduced — LibriSpeech (`test-clean`, 96 utts, 30-layer)** | **3.9322** | **3.9552** | **3.8009** / **3.7762** | **62.04** | **63.33** | **100.0% (96/96)** |
 | **Reproduced — VCTK Corpus (96 utts, 30-layer)** | **3.3212** | **3.3210** | **3.1952** / **3.1809** | **52.21** | **53.19** | **100.0% (96/96)** |
 
@@ -130,7 +130,7 @@ Both 3-layer LSTMP GE2E speaker verifiers (`V_mulaw` and `V_coded`) are trained 
 
 | Benchmark / Dataset | Verifier | Original 16 kHz EER (%) [95% CI] | 8-bit μ-law EER (%) [95% CI] | WaveNet `W_w` 2.4k EER (%) [95% CI] | WaveNet `W_wo` 2.4k EER (%) [95% CI] | `libcodec2` 2.4k EER (%) [95% CI] | Cross-Utterance 3-AFC Triangle (`W_w` vs `W_wo`, chance = `33.33%`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Paper Reported (WSJ0, 18k-spk GE2E, Sec. 3.4)** | `V_mulaw` / `V_coded` | — | 8.4% (`V_mulaw`) | — | 15.8% (`V_coded`) | — | 41.0% (human listeners) |
+| **Paper Reported (WSJ0, 123-spk GE2E, Sec. 3.4)** | `V_mulaw` / `V_coded` | — | 8.4% (`V_mulaw`) | — | 15.8% (`V_coded`) | — | 41.0% (human listeners) |
 | **LibriSpeech (`test-clean`, 16 unseen spks, 96 utts)** | `V_mulaw` | 25.08% [22.1, 28.3] | **23.90%** [21.2, 27.1] | **33.30%** [30.4, 36.2] | **33.46%** [31.2, 36.1] | 37.15% [34.2, 40.5] | 32.71% (ABX `W_w > W_wo`: 51.25%) |
 | **LibriSpeech (`test-clean`, 16 unseen spks, 96 utts)** | `V_coded` | 39.98% [37.1, 43.3] | 37.97% [35.1, 41.2] | 37.84% [35.3, 40.7] | **37.07%** [34.4, 41.1] | 42.40% [37.6, 45.8] | 34.79% (ABX `W_w > W_wo`: 51.67%) |
 | **VCTK Corpus (16 unseen spks, 96 utts)** | `V_mulaw` | 22.95% [19.9, 25.4] | **20.82%** [18.3, 24.2] | 30.94% [27.9, 34.7] | **30.02%** [28.0, 32.9] | 39.04% [35.3, 42.6] | 32.40% (ABX `W_w > W_wo`: 48.75%) |
@@ -139,7 +139,7 @@ Both 3-layer LSTMP GE2E speaker verifiers (`V_mulaw` and `V_coded`) are trained 
 > **Speaker Verification Honesty & Scaling Analysis**:
 > 1. **WaveNet 2.4 kb/s Outperforms `libcodec2` 2.4 kb/s on Speaker Identity**: Under both verifiers and both corpora, 2.4 kb/s Parametric WaveNet preserves speaker identity significantly better than `libcodec2` (`-3.7 to -9.0 pp` lower EER).
 > 2. **Domain Adaptation of `V_coded`**: Because `V_coded` was trained exclusively on genuine `W_wo`-synthesized speech, it achieves lower EER on `W_wo` (`37.07%` LS / `37.92%` VCTK) than on clean original 16 kHz speech (`39.98%` LS / `38.31%` VCTK).
-> 3. **Why Absolute Unseen-Speaker EER Exceeds the Original Paper**: Unlike Google's proprietary `~18,000`-speaker GE2E verifier (`3.4%–15.8%` EER), our open-source verifiers train strictly on `194` disjoint public speakers (`2.88%` training-speaker EER) and apply per-utterance CMVN on single `1.6 s` crops (multi-window sliding averaging over the full utterance reduces `V_mulaw` clean EER to `18.32%`, `W_wo` to `25.98%`, and `V_coded` `W_wo` to `29.29%` on LibriSpeech). Under this strictly speaker-disjoint protocol, cross-utterance embedding-space 3-AFC discrimination between `W_w` and `W_wo` sits near random chance (`32.4%–34.8%` vs `33.33%`), honestly confirming that `48 bits/20 ms` Codec 2 features carry the vast majority of speaker cues while overlapping training provides modest incremental speaker-specific adaptation.
+> 3. **Why Absolute Unseen-Speaker EER Exceeds the Original Paper**: In Section 3.4, Kleijn et al. trained single-layer GE2E LSTM models on `123` WSJ0 speakers (`3,690` utterances) and evaluated on `8` held-out speakers (`2,907` utterances split into multi-utterance enrollment and verification sets), reaching `8.4%` EER on μ-law speech and `15.8%` on WaveNet-coded speech. Our open-source 3-layer LSTMP verifiers train on `194` disjoint LibriSpeech+VCTK speakers (`6,008` μ-law / `1,940` coded utterances, `2.88%` training-speaker EER), apply per-utterance CMVN variance normalization (which attenuates static vocal-tract timbre), and score pairwise 1-vs-1 single `1.6 s` crops (multi-window sliding averaging over the full utterance reduces LibriSpeech EER to `18.32%` clean, `25.98%` `W_wo`, and `29.29%` `V_coded` on `W_wo`). Under this strictly speaker-disjoint protocol, cross-utterance embedding-space 3-AFC discrimination between `W_w` and `W_wo` sits near random chance (`32.4%–34.8%` vs `33.33%`), honestly reflecting the finite verifier accuracy and confirming that `48 bits/20 ms` Codec 2 features carry most of the preserved speaker cues.
 
 ---
 

@@ -54,7 +54,7 @@ Unconditioned closed-loop autoregressive WaveNet speech coder (`WW`, Sections 2.
 
 | Dataset / Split | Mean Entropy H̄ (bits/sample) | Cross-Entropy R (bits/sample) | Raw Arithmetic Bitrate (kb/s) | Active Arithmetic Bitrate (kb/s) | PESQ-WB ↑ | STOI ↑ | MCD (dB) ↓ | Lossless Match |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Paper Reported (WSJ0, Sec. 3.2, 60-layer)** | 2.61 | 2.62 | — | ~42.0 | — | — | — | — |
+| **Paper Reported (WSJ0, Sec. 3.2, conditioned WW)** | 2.61 | 2.62 | — | ~42.0 | — | — | — | — |
 | **LibriSpeech `test-clean` (96 utts, 16 spks)** | **3.9322** | **3.9552** | **62.04** | **63.33** | **4.290** | **0.9992** | **0.319** | **100.0% (96/96)** |
 | **CSTR VCTK (96 utts, 16 spks)** | **3.3212** | **3.3210** | **52.21** | **53.19** | **3.957** | **0.9989** | **0.450** | **100.0% (96/96)** |
 
