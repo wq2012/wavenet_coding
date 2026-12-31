@@ -1,0 +1,47 @@
+cff-version: 1.2.0
+message: If you use wavenet_coding or its pretrained checkpoints in your research, please cite the following
+  paper.
+title: 'wavenet_coding: WaveNet Based Low Rate Speech Coding'
+version: 0.2.2
+license: Apache-2.0
+repository-code: https://github.com/wq2012/wavenet_coding
+url: https://arxiv.org/abs/1712.01120
+authors:
+- &id001
+  family-names: Wang
+  given-names: Quan
+  email: quanw@google.com
+  orcid: https://orcid.org/0000-0001-5483-0243
+keywords:
+- speech coding
+- WaveNet
+- audio codec
+- speech synthesis
+preferred-citation:
+  type: conference-paper
+  title: WaveNet Based Low Rate Speech Coding
+  authors:
+  - family-names: Kleijn
+    given-names: W. Bastiaan
+  - family-names: Lim
+    given-names: Felicia S. C.
+  - family-names: Luebs
+    given-names: Alejandro
+  - family-names: Skoglund
+    given-names: Jan
+  - family-names: Stimberg
+    given-names: Florian
+  - *id001
+  - family-names: Walters
+    given-names: Thomas C.
+  collection-title: 2018 IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP)
+  publisher:
+    name: IEEE
+  start: 676
+  end: 680
+  year: 2018
+  url: https://arxiv.org/abs/1712.01120
+  identifiers:
+  - type: other
+    value: arXiv:1712.01120
+    description: arXiv e-print
