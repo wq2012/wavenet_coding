@@ -61,7 +61,7 @@
       margin-bottom: 6px;
       margin-top: 12px;
     }
-    select, input[type="range"], button {
+    select, button {
       width: 100%;
       padding: 10px;
       border-radius: 8px;
@@ -120,6 +120,7 @@
       font-size: 0.8rem;
       color: var(--muted);
       margin-bottom: 8px;
+      flex-wrap: wrap;
     }
     .dot {
       display: inline-block;
@@ -130,7 +131,7 @@
     }
     .metrics-row {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
       gap: 10px;
       margin-top: 12px;
     }
@@ -149,42 +150,40 @@
     <header>
       <span class="badge">ICASSP 2018 Reproduction</span>
       <span class="badge">arXiv:1712.01120</span>
+      <span class="badge">v0.3.0 &middot; 30-Layer WaveNet</span>
       <span class="badge">Apache 2.0</span>
       <h1>WaveNet Based Low Rate Speech Coding</h1>
       <p style="color: var(--muted); margin: 4px 0;">
         <strong>This is not an officially supported Google product.</strong>
-        Interactive comparison studio for Closed-Loop WaveNet Waveform Coding (WW) and
-        2.4 kb/s Codec 2 Conditioned Parametric WaveNet Coding (W_wo, W_w) with
-        implicit 4&ndash;8 kHz bandwidth extension on real LibriSpeech test utterances
-        (run <code>python3 hf_space/app.py</code> locally for live Gradio encoding).
+        Precomputed listening studio comparing genuinely trained 30-layer
+        Closed-Loop WaveNet Waveform Coding (WW) and 2.40 kb/s (48 bits/20 ms)
+        Codec 2 Conditioned Parametric WaveNet Coding (W_wo, W_w) with genuine
+        sample-by-sample autoregressive synthesis and implicit 4&ndash;8 kHz
+        bandwidth extension on held-out LibriSpeech <code>test-clean</code>
+        utterances (playback loudness-normalized to &minus;1 dBFS; run
+        <code>python3 hf_space/app.py</code> locally for live encoding of custom audio).
       </p>
     </header>
 
     <div class="grid">
       <div class="card">
         <h3 style="margin-top:0;">Coder Configuration</h3>
-        <label for="speakerSelect">Test Utterance (16 kHz Wideband LibriSpeech)</label>
-        <select id="speakerSelect">
-          <option value="0">LibriSpeech 6241-61943-0015 (Male Low F0 ~ 132 Hz)</option>
-          <option value="1">LibriSpeech 251-137823-0002 (Mid F0 ~ 190 Hz)</option>
-          <option value="2">LibriSpeech 5849-50964-0009 (Female High F0 ~ 239 Hz)</option>
-        </select>
+        <label for="speakerSelect">Held-Out Test Utterance (16 kHz Wideband LibriSpeech)</label>
+        <select id="speakerSelect"></select>
 
         <div class="transcript-box">
           <div style="font-size: 0.75rem; color: var(--muted); margin-bottom: 2px;">Spoken Transcript:</div>
-          <div id="transcriptText" style="font-style: italic; color: var(--text);">
-            "The professor knew whom he had to deal with."
-          </div>
+          <div id="transcriptText" style="font-style: italic; color: var(--text);">Loading...</div>
         </div>
 
         <label for="codecSelect">Speech Coding Mode</label>
         <select id="codecSelect">
-          <option value="w_w">WaveNet Parametric (W_w, 2.4 kb/s Speaker-Overlapping)</option>
-          <option value="w_wo">WaveNet Parametric (W_wo, 2.4 kb/s Speaker-Disjoint)</option>
+          <option value="w_w">WaveNet Parametric (W_w, 2.40 kb/s Speaker-Overlapping)</option>
+          <option value="w_wo">WaveNet Parametric (W_wo, 2.40 kb/s Speaker-Disjoint)</option>
           <option value="ww">WaveNet Waveform Coder (WW, Closed-Loop Arithmetic)</option>
           <option value="amr">AMR-WB Baseline (23.05 kb/s Wideband)</option>
-          <option value="melp">MELP Baseline (2.4 kb/s Narrow-Band)</option>
-          <option value="codec2">Codec 2 Sinusoidal Baseline (2.4 kb/s Narrow-Band)</option>
+          <option value="codec2">Codec 2 Baseline (2.40 kb/s Narrow-Band)</option>
+          <option value="melp">MELP Baseline (2.40 kb/s Narrow-Band)</option>
           <option value="speex">Speex CELP Baseline (2.15 kb/s Narrow-Band)</option>
         </select>
 
@@ -193,7 +192,7 @@
 
         <div class="audio-group">
           <div class="audio-title">
-            <span>Decoded 16 kHz Speech (<span id="decodedModeLabel">W_w</span>)</span>
+            <span>Decoded 16 kHz Speech (<span id="decodedModeLabel">W_W</span>)</span>
             <span id="decodedRateLabel" style="color: var(--accent);">2.40 kb/s</span>
           </div>
           <audio id="decodedAudio" controls preload="auto" src="audio/spk_0_w_w.wav"></audio>
@@ -220,36 +219,36 @@
 
         <div class="metrics-row">
           <div class="metric-box">
-            <div class="val" id="mRate">—</div>
+            <div class="val" id="mRate">&mdash;</div>
             <div class="lbl">Bitrate</div>
           </div>
           <div class="metric-box">
-            <div class="val" id="mEntropy">—</div>
+            <div class="val" id="mEntropy">&mdash;</div>
             <div class="lbl">Mean Entropy H_bar (Eq. 4)</div>
           </div>
           <div class="metric-box">
-            <div class="val" id="mCrossEntropy">—</div>
+            <div class="val" id="mCrossEntropy">&mdash;</div>
             <div class="lbl">Cross-Entropy R (Eq. 5)</div>
           </div>
           <div class="metric-box">
-            <div class="val" id="mPesq">—</div>
+            <div class="val" id="mPesq">&mdash;</div>
             <div class="lbl">PESQ-WB (P.862.2)</div>
           </div>
           <div class="metric-box">
-            <div class="val" id="mStoi">—</div>
+            <div class="val" id="mStoi">&mdash;</div>
             <div class="lbl">STOI Intelligibility</div>
           </div>
           <div class="metric-box">
-            <div class="val" id="mMos">—</div>
-            <div class="lbl">Composite MOS-LQO</div>
+            <div class="val" id="mMcd">&mdash;</div>
+            <div class="lbl">Mel Cepstral Distortion</div>
           </div>
           <div class="metric-box">
-            <div class="val" id="mLsd">—</div>
+            <div class="val" id="mLsd">&mdash;</div>
             <div class="lbl">Log-Spectral Distance</div>
           </div>
           <div class="metric-box">
-            <div class="val" id="mHighBand">—</div>
-            <div class="lbl">4-8 kHz High-Band Energy</div>
+            <div class="val" id="mHighBand">&mdash;</div>
+            <div class="lbl">4&ndash;8 kHz High-Band Energy</div>
           </div>
         </div>
       </div>
@@ -332,8 +331,8 @@
       document.getElementById("mCrossEntropy").textContent = codecInfo.r_ce;
       document.getElementById("mPesq").textContent = codecInfo.pesq_wb || "—";
       document.getElementById("mStoi").textContent = codecInfo.stoi || "—";
-      document.getElementById("mMos").textContent = codecInfo.mos;
-      document.getElementById("mLsd").textContent = codecInfo.lsd_db;
+      document.getElementById("mMcd").textContent = codecInfo.mcd_db || "—";
+      document.getElementById("mLsd").textContent = codecInfo.lsd_db || "—";
       document.getElementById("mHighBand").textContent = codecInfo.high_band_pct;
       document.getElementById("decodedModeLabel").textContent = mode.toUpperCase();
       document.getElementById("decodedRateLabel").textContent = codecInfo.rate_kbps;
@@ -369,6 +368,14 @@
       .then((res) => res.json())
       .then((data) => {
         metadata = data;
+        const sel = document.getElementById("speakerSelect");
+        sel.innerHTML = "";
+        data.utterances.forEach((u, idx) => {
+          const opt = document.createElement("option");
+          opt.value = String(idx);
+          opt.textContent = u.label || `Utterance ${idx + 1}`;
+          sel.appendChild(opt);
+        });
         updateUI(null);
       });
   </script>

@@ -1,223 +1,271 @@
 {
-  "num_eval_utterances": 16,
-  "section_3_2_waveform_coding_rates": {
-    "mean_entropy_bits_per_sample": 6.0231,
-    "mean_entropy_kbps": 96.37,
-    "cross_entropy_bits_per_sample": 5.35,
-    "cross_entropy_nll_nats_per_sample": 3.7083,
-    "cross_entropy_rate_kbps": 85.6,
-    "wavenet_parametric_w_wo_cross_entropy_bits_per_sample": 5.2844,
-    "wavenet_parametric_w_wo_cross_entropy_rate_kbps": 84.55,
-    "wavenet_parametric_w_w_cross_entropy_bits_per_sample": 5.222,
-    "wavenet_parametric_w_w_cross_entropy_rate_kbps": 83.55,
-    "arithmetic_coded_bits_per_sample": 5.3485,
-    "arithmetic_coded_rate_kbps": 85.58,
-    "lossless_exact_match_rate": 1.0
-  },
-  "section_3_3_codec_comparison": {
-    "Reference (16 kHz)": {
-      "bitrate_kbps": 256.0,
-      "pesq_wb_mos_lqo": 4.644,
-      "stoi": 1.0,
-      "f0_rmse_hz": 0.0,
-      "objective_mos_lqo": 4.644,
-      "mcd_db": 0.0,
-      "lsd_db": 0.0,
-      "segmental_snr_db": 45.0,
-      "high_band_energy_ratio_percent": 1.604
+  "corpus": "VCTK (16 held-out speakers x 6 utts)",
+  "num_utterances": 96,
+  "num_speakers": 16,
+  "codec_metrics": {
+    "reference_16k": {
+      "high_band_4_8khz_energy_percent": 1.23
     },
-    "8-bit mu-law (128 kb/s)": {
-      "bitrate_kbps": 128.0,
-      "pesq_wb_mos_lqo": 3.721,
-      "stoi": 0.999,
-      "f0_rmse_hz": 0.121,
-      "objective_mos_lqo": 3.721,
-      "mcd_db": 0.552,
-      "lsd_db": 0.86,
-      "segmental_snr_db": 34.748,
-      "high_band_energy_ratio_percent": 1.613
+    "wavenet_waveform_ww": {
+      "pesq_wb_mos_lqo": 3.957,
+      "pesq_wb_std": 0.221,
+      "stoi": 0.9989,
+      "stoi_std": 0.0027,
+      "mcd_db": 0.45,
+      "lsd_db": 0.675,
+      "f0_rmse_hz": 0.53,
+      "seg_snr_db": 37.1,
+      "high_band_4_8khz_energy_percent": 1.24,
+      "mean_entropy_bits_per_sample": 3.3212,
+      "cross_entropy_bits_per_sample": 3.321,
+      "arithmetic_kbps_raw": 52.21,
+      "arithmetic_kbps_active": 53.19,
+      "lossless_exact_match_rate": 1.0
     },
-    "WaveNet Waveform (WW)": {
-      "bitrate_kbps": 85.599,
-      "pesq_wb_mos_lqo": 3.721,
-      "stoi": 0.999,
-      "f0_rmse_hz": 0.121,
-      "objective_mos_lqo": 3.721,
-      "mcd_db": 0.552,
-      "lsd_db": 0.86,
-      "segmental_snr_db": 34.748,
-      "high_band_energy_ratio_percent": 1.613
-    },
-    "Hybrid Mode-Switching (WW + W_w)": {
-      "bitrate_kbps": 6.042,
-      "pesq_wb_mos_lqo": 1.234,
-      "stoi": 0.845,
-      "f0_rmse_hz": 21.73,
-      "objective_mos_lqo": 1.234,
-      "mcd_db": 7.22,
-      "lsd_db": 7.341,
-      "segmental_snr_db": -0.741,
-      "high_band_energy_ratio_percent": 0.31
-    },
-    "AMR-WB (23.05 kb/s)": {
-      "bitrate_kbps": 23.05,
-      "pesq_wb_mos_lqo": 3.809,
-      "stoi": 0.99,
-      "f0_rmse_hz": 9.317,
-      "objective_mos_lqo": 3.809,
-      "mcd_db": 1.719,
-      "lsd_db": 3.435,
-      "segmental_snr_db": 5.398,
-      "high_band_energy_ratio_percent": 1.002
-    },
-    "WaveNet Parametric (W_w, 2.4 kb/s)": {
+    "wavenet_parametric_w_w_2400": {
+      "pesq_wb_mos_lqo": 1.327,
+      "pesq_wb_std": 0.128,
+      "stoi": 0.8527,
+      "stoi_std": 0.0331,
+      "mcd_db": 5.098,
+      "lsd_db": 5.987,
+      "f0_rmse_hz": 30.49,
+      "seg_snr_db": -2.04,
+      "high_band_4_8khz_energy_percent": 0.82,
       "bitrate_kbps": 2.4,
-      "pesq_wb_mos_lqo": 1.304,
-      "stoi": 0.847,
-      "f0_rmse_hz": 21.731,
-      "objective_mos_lqo": 1.304,
-      "mcd_db": 7.55,
-      "lsd_db": 7.655,
-      "segmental_snr_db": -2.045,
-      "high_band_energy_ratio_percent": 0.054
+      "mean_entropy_bits_per_sample": 3.1907,
+      "cross_entropy_bits_per_sample": 3.1809
     },
-    "WaveNet Parametric (W_wo, 2.4 kb/s)": {
+    "wavenet_parametric_w_wo_2400": {
+      "pesq_wb_mos_lqo": 1.346,
+      "pesq_wb_std": 0.156,
+      "stoi": 0.849,
+      "stoi_std": 0.0375,
+      "mcd_db": 5.117,
+      "lsd_db": 5.95,
+      "f0_rmse_hz": 29.8,
+      "seg_snr_db": -2.04,
+      "high_band_4_8khz_energy_percent": 0.59,
       "bitrate_kbps": 2.4,
-      "pesq_wb_mos_lqo": 1.366,
-      "stoi": 0.838,
-      "f0_rmse_hz": 20.821,
-      "objective_mos_lqo": 1.366,
-      "mcd_db": 8.409,
-      "lsd_db": 8.204,
-      "segmental_snr_db": -1.982,
-      "high_band_energy_ratio_percent": 0.027
+      "mean_entropy_bits_per_sample": 3.1962,
+      "cross_entropy_bits_per_sample": 3.1952
     },
-    "MELP (2.4 kb/s)": {
+    "hybrid_ww_wp": {
+      "pesq_wb_mos_lqo": 1.308,
+      "pesq_wb_std": 0.128,
+      "stoi": 0.8518,
+      "stoi_std": 0.0333,
+      "mcd_db": 5.037,
+      "lsd_db": 5.953,
+      "f0_rmse_hz": 30.74,
+      "seg_snr_db": -1.0,
+      "high_band_4_8khz_energy_percent": 0.85,
+      "effective_bitrate_kbps": 3.76,
+      "waveform_mode_fraction": 0.0239
+    },
+    "amr_wb_23050": {
+      "pesq_wb_mos_lqo": 3.856,
+      "pesq_wb_std": 0.429,
+      "stoi": 0.9882,
+      "stoi_std": 0.0046,
+      "mcd_db": 1.657,
+      "lsd_db": 3.016,
+      "f0_rmse_hz": 7.72,
+      "seg_snr_db": 5.81,
+      "high_band_4_8khz_energy_percent": 0.78,
+      "bitrate_kbps": 23.05
+    },
+    "codec2_2400_baseline": {
+      "pesq_wb_mos_lqo": 1.514,
+      "pesq_wb_std": 0.232,
+      "stoi": 0.8646,
+      "stoi_std": 0.0338,
+      "mcd_db": 8.472,
+      "lsd_db": 7.518,
+      "f0_rmse_hz": 44.7,
+      "seg_snr_db": -2.41,
+      "high_band_4_8khz_energy_percent": 0.0,
       "bitrate_kbps": 2.4,
-      "pesq_wb_mos_lqo": 1.46,
-      "stoi": 0.799,
-      "f0_rmse_hz": 21.724,
-      "objective_mos_lqo": 1.46,
-      "mcd_db": 9.629,
-      "lsd_db": 8.989,
-      "segmental_snr_db": -2.779,
-      "high_band_energy_ratio_percent": 0.011
+      "backend": "libcodec2"
     },
-    "Codec 2 (2.4 kb/s)": {
-      "bitrate_kbps": 2.4,
-      "pesq_wb_mos_lqo": 1.378,
-      "stoi": 0.808,
-      "f0_rmse_hz": 21.042,
-      "objective_mos_lqo": 1.378,
-      "mcd_db": 9.994,
-      "lsd_db": 9.061,
-      "segmental_snr_db": -2.083,
-      "high_band_energy_ratio_percent": 0.007
+    "melp_2400_baseline": {
+      "pesq_wb_mos_lqo": 1.401,
+      "pesq_wb_std": 0.174,
+      "stoi": 0.7763,
+      "stoi_std": 0.0464,
+      "mcd_db": 8.729,
+      "lsd_db": 7.876,
+      "f0_rmse_hz": 35.52,
+      "seg_snr_db": -2.83,
+      "high_band_4_8khz_energy_percent": 0.01,
+      "bitrate_kbps": 2.4
     },
-    "Speex (2.15 kb/s)": {
+    "speex_2150_baseline": {
+      "pesq_wb_mos_lqo": 1.498,
+      "pesq_wb_std": 0.145,
+      "stoi": 0.805,
+      "stoi_std": 0.0233,
+      "mcd_db": 8.062,
+      "lsd_db": 7.525,
+      "f0_rmse_hz": 43.4,
+      "seg_snr_db": -1.25,
+      "high_band_4_8khz_energy_percent": 0.01,
       "bitrate_kbps": 2.15,
-      "pesq_wb_mos_lqo": 1.489,
-      "stoi": 0.825,
-      "f0_rmse_hz": 40.055,
-      "objective_mos_lqo": 1.489,
-      "mcd_db": 9.004,
-      "lsd_db": 8.727,
-      "segmental_snr_db": -1.193,
-      "high_band_energy_ratio_percent": 0.015
+      "backend": "libspeex"
     }
   },
-  "section_3_4_speaker_identification": {
-    "mulaw_speech_eer": {
-      "eer_percent": 12.94642857142857,
-      "eer_ci95_low_percent": 4.464285714285714,
-      "eer_ci95_high_percent": 37.511160714285715,
-      "ci_95_low_percent": 4.464285714285714,
-      "ci_95_high_percent": 37.511160714285715,
-      "threshold": 0.3310812705912704,
-      "mean_genuine_cosine": 0.5558527150613911,
-      "mean_impostor_cosine": -0.009196954188098998
+  "speaker_verification": {
+    "v_mulaw": {
+      "original_16k": {
+        "eer_percent": 22.95138888888889,
+        "eer_ci95_low_percent": 19.930555555555557,
+        "eer_ci95_high_percent": 25.43431712962963,
+        "ci_95_low_percent": 19.930555555555557,
+        "ci_95_high_percent": 25.43431712962963,
+        "num_genuine_pairs": 240,
+        "num_impostor_pairs": 4320,
+        "threshold": 0.30669081860436476,
+        "mean_genuine_cosine": 0.46788923770382973,
+        "mean_impostor_cosine": 0.12127696799659442
+      },
+      "mulaw_8bit": {
+        "eer_percent": 20.82175925925926,
+        "eer_ci95_low_percent": 18.274305555555554,
+        "eer_ci95_high_percent": 24.20196759259259,
+        "ci_95_low_percent": 18.274305555555554,
+        "ci_95_high_percent": 24.20196759259259,
+        "num_genuine_pairs": 240,
+        "num_impostor_pairs": 4320,
+        "threshold": 0.2717185413319988,
+        "mean_genuine_cosine": 0.44337665133966203,
+        "mean_impostor_cosine": 0.0900885602412185
+      },
+      "w_w_2400": {
+        "eer_percent": 30.9375,
+        "eer_ci95_low_percent": 27.864293981481477,
+        "eer_ci95_high_percent": 34.69965277777778,
+        "ci_95_low_percent": 27.864293981481477,
+        "ci_95_high_percent": 34.69965277777778,
+        "num_genuine_pairs": 240,
+        "num_impostor_pairs": 4320,
+        "threshold": 0.2757513392752884,
+        "mean_genuine_cosine": 0.37042982792484275,
+        "mean_impostor_cosine": 0.15934884214357853
+      },
+      "w_wo_2400": {
+        "eer_percent": 30.02314814814815,
+        "eer_ci95_low_percent": 27.95138888888889,
+        "eer_ci95_high_percent": 32.91174768518519,
+        "ci_95_low_percent": 27.95138888888889,
+        "ci_95_high_percent": 32.91174768518519,
+        "num_genuine_pairs": 240,
+        "num_impostor_pairs": 4320,
+        "threshold": 0.2582495477531481,
+        "mean_genuine_cosine": 0.3658987124908894,
+        "mean_impostor_cosine": 0.14433880499479387
+      },
+      "codec2_2400": {
+        "eer_percent": 39.039351851851855,
+        "eer_ci95_low_percent": 35.285879629629626,
+        "eer_ci95_high_percent": 42.619791666666664,
+        "ci_95_low_percent": 35.285879629629626,
+        "ci_95_high_percent": 42.619791666666664,
+        "num_genuine_pairs": 240,
+        "num_impostor_pairs": 4320,
+        "threshold": 0.34023896459577585,
+        "mean_genuine_cosine": 0.4076686348739609,
+        "mean_impostor_cosine": 0.25687465818929917
+      },
+      "triangle_w_w_vs_w_wo": {
+        "protocol": "cross_utterance_3afc_paper_sec3_4",
+        "num_triangle_trials": 1920,
+        "mean_cosine_orig_vs_w_wo": 0.15142885440282208,
+        "mean_cosine_orig_vs_w_w": 0.15286902455921061,
+        "mean_cosine_w_wo_vs_w_w": 0.6516873301514766,
+        "mean_cosine_advantage": 0.0014401701563885316,
+        "embedding_odd_one_out_identification_percent": 32.395833333333336,
+        "triangle_test_identification_percent": 32.395833333333336,
+        "triangle_accuracy_percent": 32.395833333333336,
+        "abx_preference_percent": 48.75,
+        "abx_preference_w_w_over_w_wo_percent": 48.75,
+        "random_chance_baseline_percent": 33.33
+      }
     },
-    "wavenet_parametric_w_w_eer": {
-      "eer_percent": 14.285714285714285,
-      "eer_ci95_low_percent": 5.803571428571429,
-      "eer_ci95_high_percent": 26.3950892857143,
-      "ci_95_low_percent": 5.803571428571429,
-      "ci_95_high_percent": 26.3950892857143,
-      "threshold": 0.4932926258879271,
-      "mean_genuine_cosine": 0.6393307975824017,
-      "mean_impostor_cosine": 0.19896760457606488
-    },
-    "wavenet_parametric_w_wo_eer_mulaw_verifier": {
-      "eer_percent": 24.107142857142858,
-      "eer_ci95_low_percent": 12.935267857142856,
-      "eer_ci95_high_percent": 33.49330357142858,
-      "ci_95_low_percent": 12.935267857142856,
-      "ci_95_high_percent": 33.49330357142858,
-      "threshold": 0.5142011002376143,
-      "mean_genuine_cosine": 0.6584840063289676,
-      "mean_impostor_cosine": 0.2830679778381598
-    },
-    "wavenet_parametric_w_wo_eer": {
-      "eer_percent": 15.625,
-      "eer_ci95_low_percent": 7.555803571428571,
-      "eer_ci95_high_percent": 37.511160714285715,
-      "ci_95_low_percent": 7.555803571428571,
-      "ci_95_high_percent": 37.511160714285715,
-      "threshold": 0.42137092756834826,
-      "mean_genuine_cosine": 0.5505533793465445,
-      "mean_impostor_cosine": -0.009108518304006469
-    },
-    "codec2_2400_eer": {
-      "eer_percent": 25.0,
-      "eer_ci95_low_percent": 12.5,
-      "eer_ci95_high_percent": 37.52232142857143,
-      "ci_95_low_percent": 12.5,
-      "ci_95_high_percent": 37.52232142857143,
-      "threshold": 0.7892859195943631,
-      "mean_genuine_cosine": 0.8617552837203811,
-      "mean_impostor_cosine": 0.6951233675997511
-    },
-    "melp_2400_eer": {
-      "eer_percent": 27.23214285714286,
-      "eer_ci95_low_percent": 12.5,
-      "eer_ci95_high_percent": 42.85714285714286,
-      "ci_95_low_percent": 12.5,
-      "ci_95_high_percent": 42.85714285714286,
-      "threshold": 0.7876340790433696,
-      "mean_genuine_cosine": 0.8671205238187134,
-      "mean_impostor_cosine": 0.6680379100154035
-    },
-    "speex_2150_eer": {
-      "eer_percent": 26.339285714285715,
-      "eer_ci95_low_percent": 15.17857142857143,
-      "eer_ci95_high_percent": 42.410714285714285,
-      "ci_95_low_percent": 15.17857142857143,
-      "ci_95_high_percent": 42.410714285714285,
-      "threshold": 0.7682947515599058,
-      "mean_genuine_cosine": 0.847107242457556,
-      "mean_impostor_cosine": 0.6950410445239223
-    },
-    "amr_wb_23050_eer": {
-      "eer_percent": 14.285714285714285,
-      "eer_ci95_low_percent": 1.7857142857142856,
-      "eer_ci95_high_percent": 29.47544642857143,
-      "ci_95_low_percent": 1.7857142857142856,
-      "ci_95_high_percent": 29.47544642857143,
-      "threshold": 0.457473355418318,
-      "mean_genuine_cosine": 0.6497778616019767,
-      "mean_impostor_cosine": 0.13748394404214292
-    },
-    "triangle_test_w_w_vs_w_wo": {
-      "mean_cosine_orig_vs_w_wo": 0.5413421014827913,
-      "mean_cosine_orig_vs_w_w": 0.6116706429464296,
-      "mean_cosine_w_wo_vs_w_w": 0.8547676021684938,
-      "mean_cosine_advantage": 0.07032854146363834,
-      "embedding_odd_one_out_identification_percent": 87.5,
-      "triangle_test_identification_percent": 87.5,
-      "triangle_accuracy_percent": 87.5,
-      "abx_preference_percent": 87.5,
-      "abx_preference_w_w_over_w_wo_percent": 87.5,
-      "random_chance_baseline_percent": 33.33
+    "v_coded": {
+      "original_16k": {
+        "eer_percent": 38.31018518518518,
+        "eer_ci95_low_percent": 35.409432870370374,
+        "eer_ci95_high_percent": 41.82175925925925,
+        "ci_95_low_percent": 35.409432870370374,
+        "ci_95_high_percent": 41.82175925925925,
+        "num_genuine_pairs": 240,
+        "num_impostor_pairs": 4320,
+        "threshold": 0.29051030381253873,
+        "mean_genuine_cosine": 0.325827240713184,
+        "mean_impostor_cosine": 0.19419699806808277
+      },
+      "mulaw_8bit": {
+        "eer_percent": 37.38425925925925,
+        "eer_ci95_low_percent": 35.11284722222222,
+        "eer_ci95_high_percent": 39.92737268518518,
+        "ci_95_low_percent": 35.11284722222222,
+        "ci_95_high_percent": 39.92737268518518,
+        "num_genuine_pairs": 240,
+        "num_impostor_pairs": 4320,
+        "threshold": 0.17471286589927693,
+        "mean_genuine_cosine": 0.23434140400465023,
+        "mean_impostor_cosine": 0.08126036440228511
+      },
+      "w_w_2400": {
+        "eer_percent": 39.120370370370374,
+        "eer_ci95_low_percent": 35.90827546296296,
+        "eer_ci95_high_percent": 42.459780092592595,
+        "ci_95_low_percent": 35.90827546296296,
+        "ci_95_high_percent": 42.459780092592595,
+        "num_genuine_pairs": 240,
+        "num_impostor_pairs": 4320,
+        "threshold": 0.12482713019816172,
+        "mean_genuine_cosine": 0.1848159729332097,
+        "mean_impostor_cosine": 0.044537083801199334
+      },
+      "w_wo_2400": {
+        "eer_percent": 37.916666666666664,
+        "eer_ci95_low_percent": 34.947048611111114,
+        "eer_ci95_high_percent": 41.256076388888886,
+        "ci_95_low_percent": 34.947048611111114,
+        "ci_95_high_percent": 41.256076388888886,
+        "num_genuine_pairs": 240,
+        "num_impostor_pairs": 4320,
+        "threshold": 0.12567767141321817,
+        "mean_genuine_cosine": 0.2021936343472366,
+        "mean_impostor_cosine": 0.04459008114023737
+      },
+      "codec2_2400": {
+        "eer_percent": 43.344907407407405,
+        "eer_ci95_low_percent": 40.06828703703704,
+        "eer_ci95_high_percent": 45.98987268518518,
+        "ci_95_low_percent": 40.06828703703704,
+        "ci_95_high_percent": 45.98987268518518,
+        "num_genuine_pairs": 240,
+        "num_impostor_pairs": 4320,
+        "threshold": 0.23127533121079957,
+        "mean_genuine_cosine": 0.266376758719961,
+        "mean_impostor_cosine": 0.1785496492566742
+      },
+      "triangle_w_w_vs_w_wo": {
+        "protocol": "cross_utterance_3afc_paper_sec3_4",
+        "num_triangle_trials": 1920,
+        "mean_cosine_orig_vs_w_wo": 0.12774175214594105,
+        "mean_cosine_orig_vs_w_w": 0.11960846728359507,
+        "mean_cosine_w_wo_vs_w_w": 0.6663332978126832,
+        "mean_cosine_advantage": -0.008133284862345977,
+        "embedding_odd_one_out_identification_percent": 32.55208333333333,
+        "triangle_test_identification_percent": 32.55208333333333,
+        "triangle_accuracy_percent": 32.55208333333333,
+        "abx_preference_percent": 47.91666666666667,
+        "abx_preference_w_w_over_w_wo_percent": 47.91666666666667,
+        "random_chance_baseline_percent": 33.33
+      }
     }
   }
 }

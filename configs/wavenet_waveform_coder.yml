@@ -3,7 +3,7 @@ mode: "waveform"
 sample_rate: 16000
 quantization_channels: 256
 mu: 255
-num_blocks: 2
+num_blocks: 3
 layers_per_block: 10
 residual_channels: 64
 dilation_channels: 64

@@ -18,23 +18,32 @@ Implements objective evaluations corresponding to Sections 3.2, 3.3, and 3.4
 of Kleijn et al. (ICASSP 2018):
   - Rate metrics: average instantaneous entropy H_bar (Eq. 4), cross-entropy
     code rate R (Eq. 5), and actual lossless arithmetic coding bitrate.
-  - Spectral & perceptual quality metrics: Log-Spectral Distance (LSD),
-    Mel Cepstral Distortion (MCD), Segmental SNR, High-Band (4-8 kHz) Energy
-    Ratio for implicit bandwidth extension verification, and objective
-    wideband MOS-LQO proxy across all reference codecs.
+  - Spectral & perceptual quality metrics: ITU-T P.862.2 wideband PESQ
+    (optional extra), STOI (optional extra), Log-Spectral Distance (LSD),
+    Mel Cepstral Distortion (MCD), F0 RMSE, Segmental SNR, and High-Band
+    (4-8 kHz) Energy Ratio for implicit bandwidth extension verification.
   - Speaker verification Equal Error Rate (EER %) with 95% bootstrap
-    confidence intervals and triangle-test speaker discriminability (W_w vs
-    W_wo).
+    confidence intervals and cross-utterance 3-AFC triangle speaker
+    discriminability (`W_w` vs `W_wo`, Section 3.4).
 """
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
+import warnings
 import numpy as np
-from pesq import pesq as pesq_fn
-from pystoi import stoi as stoi_fn
 from scipy import fftpack
 from scipy import signal
 
 from wavenet_coding import dataset
+
+try:
+  from pesq import pesq as pesq_fn  # type: ignore
+except ImportError:
+  pesq_fn = None
+
+try:
+  from pystoi import stoi as stoi_fn  # type: ignore
+except ImportError:
+  stoi_fn = None
 
 
 def compute_segmental_snr_db(
@@ -42,16 +51,7 @@ def compute_segmental_snr_db(
     degraded: np.ndarray,
     frame_len: int = 320,
 ) -> float:
-  """Computes Segmental Signal-to-Noise Ratio (SegSNR) in dB over active frames.
-
-  Args:
-    reference: 1D float32 reference audio.
-    degraded: 1D float32 reconstructed audio.
-    frame_len: Frame size in samples (`320` = 20 ms at 16 kHz).
-
-  Returns:
-    Mean Segmental SNR in dB clipped to `[-10.0, 45.0]`.
-  """
+  """Computes Segmental Signal-to-Noise Ratio (SegSNR) in dB."""
   ref = np.asarray(reference, dtype=np.float64).reshape(-1)
   deg = np.asarray(degraded, dtype=np.float64).reshape(-1)
   length = min(ref.size, deg.size)
@@ -83,18 +83,7 @@ def compute_log_spectral_distance_db(
     n_fft: int = 512,
     hop_len: int = 160,
 ) -> float:
-  """Computes average wideband Log-Spectral Distance (LSD) in dB.
-
-  Args:
-    reference: 1D float32 reference waveform at `sample_rate`.
-    degraded: 1D float32 reconstructed waveform at `sample_rate`.
-    sample_rate: Sample rate in Hz (`16000`).
-    n_fft: FFT length (`512`).
-    hop_len: Hop size in samples (`160`).
-
-  Returns:
-    Mean Log-Spectral Distance in dB across active frames.
-  """
+  """Computes average wideband Log-Spectral Distance (LSD) in dB."""
   del sample_rate
   ref = np.asarray(reference, dtype=np.float64).reshape(-1)
   deg = np.asarray(degraded, dtype=np.float64).reshape(-1)
@@ -129,17 +118,7 @@ def compute_mel_cepstral_distortion_db(
     sample_rate: int = 16000,
     num_cepstra: int = 13,
 ) -> float:
-  """Computes Mel Cepstral Distortion (MCD) in dB excluding the 0th coefficient.
-
-  Args:
-    reference: 1D float32 reference waveform.
-    degraded: 1D float32 reconstructed waveform.
-    sample_rate: Sample rate in Hz (`16000`).
-    num_cepstra: Number of MFCC coefficients (`13`).
-
-  Returns:
-    Mean MCD in dB across frames.
-  """
+  """Computes Mel Cepstral Distortion (MCD) in dB excluding the 0th coeff."""
   ref = np.asarray(reference, dtype=np.float32).reshape(-1)
   deg = np.asarray(degraded, dtype=np.float32).reshape(-1)
   length = min(ref.size, deg.size)
@@ -188,21 +167,7 @@ def compute_high_band_energy_ratio(
     sample_rate: int = 16000,
     n_fft: int = 512,
 ) -> float:
-  """Computes the fraction of spectral energy in the 4-8 kHz upper band.
-
-  Used to verify implicit bandwidth extension (Section 2.4 & 3.3): narrow-band
-  8 kHz codecs (Codec 2, MELP, Speex) have near-zero energy above 4 kHz,
-  whereas the 16 kHz Parametric WaveNet decoder reconstructs upper-band
-  harmonics and fricatives in the 4-8 kHz band.
-
-  Args:
-    waveform: 1D float32 waveform at 16 kHz.
-    sample_rate: Sample rate in Hz (`16000`).
-    n_fft: FFT size (`512`).
-
-  Returns:
-    Ratio `E(4-8 kHz) / E(0-8 kHz)` in `[0.0, 1.0]`.
-  """
+  """Computes the fraction of spectral energy in the 4-8 kHz upper band."""
   wav = np.asarray(waveform, dtype=np.float64).reshape(-1)
   if wav.size < n_fft:
     return 0.0
@@ -233,14 +198,11 @@ def compute_pesq_wb_mos_lqo(
 ) -> float:
   """Computes wideband ITU-T P.862.2 PESQ MOS-LQO in `[1.0, 4.64]`.
 
-  Args:
-    reference: 1D float32 reference waveform at 16 kHz.
-    degraded: 1D float32 reconstructed waveform at 16 kHz.
-    sample_rate: Sample rate in Hz (`16000`).
-
-  Returns:
-    ITU-T P.862.2 wideband PESQ MOS-LQO score.
+  Requires the optional `pesq` package (`pip install "wavenet-coding[eval]"`).
+  Returns `float("nan")` if `pesq` is not installed.
   """
+  if pesq_fn is None:
+    return float("nan")
   ref = np.asarray(reference, dtype=np.float32).reshape(-1)
   deg = np.asarray(degraded, dtype=np.float32).reshape(-1)
   length = min(ref.size, deg.size)
@@ -252,7 +214,6 @@ def compute_pesq_wb_mos_lqo(
   gain = 0.85 / peak
   ref_s = np.clip(ref * gain, -0.99, 0.99)
   deg_s = np.clip(deg * gain, -0.99, 0.99)
-  # ITU-T P.862 requires at least 0.25 s (4000 samples at 16 kHz)
   if length < 4800:
     reps = int(np.ceil(4800.0 / float(length)))
     ref_s = np.tile(ref_s, reps)[:4800]
@@ -271,14 +232,11 @@ def compute_stoi(
 ) -> float:
   """Computes Short-Time Objective Intelligibility (STOI) in `[0.0, 1.0]`.
 
-  Args:
-    reference: 1D float32 reference waveform at 16 kHz.
-    degraded: 1D float32 reconstructed waveform at 16 kHz.
-    sample_rate: Sample rate in Hz (`16000`).
-
-  Returns:
-    STOI intelligibility score in `[0.0, 1.0]`.
+  Requires the optional `pystoi` package (`pip install "wavenet-coding[eval]"`).
+  Returns `float("nan")` if `pystoi` is not installed.
   """
+  if stoi_fn is None:
+    return float("nan")
   ref = np.asarray(reference, dtype=np.float32).reshape(-1)
   deg = np.asarray(degraded, dtype=np.float32).reshape(-1)
   length = min(ref.size, deg.size)
@@ -291,8 +249,6 @@ def compute_stoi(
     ref = np.tile(ref, reps)[:9600]
     deg = np.tile(deg, reps)[:9600]
   try:
-    import warnings
-
     with warnings.catch_warnings():
       warnings.simplefilter("ignore", category=RuntimeWarning)
       score = float(stoi_fn(ref, deg, sample_rate, extended=False))
@@ -306,16 +262,7 @@ def compute_f0_rmse_hz(
     degraded: np.ndarray,
     sample_rate: int = 16000,
 ) -> float:
-  """Computes fundamental frequency (F0) RMSE in Hz over mutually voiced frames.
-
-  Args:
-    reference: 1D float32 reference waveform at 16 kHz.
-    degraded: 1D float32 reconstructed waveform at 16 kHz.
-    sample_rate: Sample rate in Hz (`16000`).
-
-  Returns:
-    Root-mean-square F0 error in Hz over mutually voiced 20 ms frames.
-  """
+  """Computes fundamental frequency (F0) RMSE in Hz over voiced frames."""
   ref = np.asarray(reference, dtype=np.float64).reshape(-1)
   deg = np.asarray(degraded, dtype=np.float64).reshape(-1)
   length = min(ref.size, deg.size)
@@ -354,16 +301,7 @@ def compute_objective_mos_lqo(
     degraded: np.ndarray,
     sample_rate: int = 16000,
 ) -> float:
-  """Computes wideband ITU-T P.862.2 PESQ MOS-LQO score in `[1.0, 4.64]`.
-
-  Args:
-    reference: 1D float32 wideband 16 kHz reference waveform.
-    degraded: 1D float32 reconstructed 16 kHz waveform.
-    sample_rate: Sample rate in Hz (`16000`).
-
-  Returns:
-    Objective wideband PESQ MOS-LQO score in `[1.0, 4.64]`.
-  """
+  """Alias for `compute_pesq_wb_mos_lqo` (ITU-T P.862.2 wideband PESQ)."""
   return compute_pesq_wb_mos_lqo(reference, degraded, sample_rate=sample_rate)
 
 
@@ -371,16 +309,7 @@ def compute_eer_from_scores(
     genuine_scores: np.ndarray,
     impostor_scores: np.ndarray,
 ) -> Tuple[float, float]:
-  """Computes Equal Error Rate (EER) and threshold from similarity scores.
-
-  Args:
-    genuine_scores: 1D array of cosine similarities for same-speaker pairs.
-    impostor_scores: 1D array of cosine similarities for different-speaker
-      pairs.
-
-  Returns:
-    Tuple `(eer_fraction, threshold)` where `eer_fraction` is in `[0.0, 1.0]`.
-  """
+  """Computes Equal Error Rate (EER) and threshold from similarity scores."""
   gen = np.asarray(genuine_scores, dtype=np.float64).reshape(-1)
   imp = np.asarray(impostor_scores, dtype=np.float64).reshape(-1)
   if gen.size == 0 or imp.size == 0:
@@ -390,7 +319,7 @@ def compute_eer_from_scores(
   thresholds = np.linspace(
       float(np.min(all_scores)) - 1e-4,
       float(np.max(all_scores)) + 1e-4,
-      500,
+      1000,
   )
   far = np.mean(imp[:, np.newaxis] >= thresholds[np.newaxis, :], axis=0)
   frr = np.mean(gen[:, np.newaxis] < thresholds[np.newaxis, :], axis=0)
@@ -403,20 +332,10 @@ def compute_eer_from_scores(
 def evaluate_speaker_verification_eer(
     embeddings: np.ndarray,
     speaker_ids: List[str],
-    num_bootstrap: int = 200,
+    num_bootstrap: int = 500,
     seed: int = 42,
 ) -> Dict[str, float]:
-  """Evaluates speaker verification EER (%) and 95% bootstrap CI (Section 3.4).
-
-  Args:
-    embeddings: L2-normalized speaker embeddings of shape `(N, D)`.
-    speaker_ids: List of `N` speaker identifier strings.
-    num_bootstrap: Number of bootstrap resamples for 95% CI calculation.
-    seed: Random seed.
-
-  Returns:
-    Dictionary containing EER (%) and 95% confidence interval bounds.
-  """
+  """Evaluates speaker verification EER (%) and 95% bootstrap CI (Sec. 3.4)."""
   emb = np.asarray(embeddings, dtype=np.float64)
   norms = np.linalg.norm(emb, axis=-1, keepdims=True) + 1e-12
   emb = emb / norms
@@ -457,6 +376,8 @@ def evaluate_speaker_verification_eer(
       "eer_ci95_high_percent": ci_high,
       "ci_95_low_percent": ci_low,
       "ci_95_high_percent": ci_high,
+      "num_genuine_pairs": int(gen_arr.size),
+      "num_impostor_pairs": int(imp_arr.size),
       "threshold": float(thresh),
       "mean_genuine_cosine": float(np.mean(gen_arr)) if gen_arr.size else 0.0,
       "mean_impostor_cosine": float(np.mean(imp_arr)) if imp_arr.size else 0.0,
@@ -467,29 +388,22 @@ def evaluate_triangle_speaker_discriminability(
     original_embeddings: np.ndarray,
     w_wo_embeddings: np.ndarray,
     w_w_embeddings: np.ndarray,
+    speaker_ids: Optional[List[str]] = None,
 ) -> Dict[str, float]:
-  """Evaluates Embedding-Space Odd-One-Out Triangle Identification Rate.
+  """Evaluates Section 3.4 Embedding-Space Odd-One-Out Triangle Test.
 
-  In each trial `i`, given a triplet `(enrollment_orig_i, test_W_w_i,
-  test_W_wo_i)` from the same speaker, computes all three pairwise cosine
-  distances `d(u, v) = 1 - cos(u, v)` and identifies `test_W_wo_i` as the
-  outlier when both:
-    `d(enrollment_orig_i, test_W_wo_i) > d(enrollment_orig_i, test_W_w_i)`
-  and
-    `d(enrollment_orig_i, test_W_wo_i) > d(test_W_w_i, test_W_wo_i)`.
-  Under exchangeable similarities, random-chance baseline accuracy is
-  `1/3 = 33.33%`. Also reports 2-AFC ABX preference accuracy
-  `P(d(enrollment_orig_i, test_W_w_i) < d(enrollment_orig_i, test_W_wo_i))`.
+  When `speaker_ids` is provided with >= 3 distinct utterances per speaker,
+  implements the exact cross-utterance Section 3.4 triangle protocol:
+    - Each trial draws 3 DIFFERENT utterances `(a, b, c)` of the same speaker.
+    - Half of trials present `(W_w[a], W_w[b], W_wo[c])` (outlier = `c`);
+      the other half present `(W_wo[a], W_wo[b], W_w[c])` (outlier = `c`).
+    - The verifier selects the utterance with the largest sum of cosine
+      distances to the other two utterances (random chance = `33.33%`).
+    - Also computes cross-utterance speaker cosine similarity
+      `cos(Orig[a], W_w[b])` vs `cos(Orig[a], W_wo[b])` for `a != b`.
 
-  Args:
-    original_embeddings: L2-normalized enrollment embeddings `(N, D)` on
-      original speech.
-    w_wo_embeddings: L2-normalized test embeddings `(N, D)` on `W_wo` speech.
-    w_w_embeddings: L2-normalized test embeddings `(N, D)` on `W_w` speech.
-
-  Returns:
-    Dictionary of cosine similarity, Embedding-Space Odd-One-Out Triangle
-    Identification Rate, and 2-AFC ABX preference metrics.
+  Falls back to same-index `(Orig[i], W_w[i], W_wo[i])` when `speaker_ids`
+  is omitted or has fewer than 3 utterances per speaker.
   """
   orig = np.asarray(original_embeddings, dtype=np.float64)
   orig = orig / (np.linalg.norm(orig, axis=-1, keepdims=True) + 1e-12)
@@ -498,32 +412,79 @@ def evaluate_triangle_speaker_discriminability(
   w_w = np.asarray(w_w_embeddings, dtype=np.float64)
   w_w = w_w / (np.linalg.norm(w_w, axis=-1, keepdims=True) + 1e-12)
 
-  sim_o_wo = np.sum(orig * w_wo, axis=-1)
-  sim_o_w = np.sum(orig * w_w, axis=-1)
-  sim_wo_w = np.sum(w_w * w_wo, axis=-1)
+  # Cross-utterance Section 3.4 triangle protocol when >= 3 utts/speaker exist
+  cross_hits: List[float] = []
+  cross_cos_o_w: List[float] = []
+  cross_cos_o_wo: List[float] = []
+  cross_abx: List[float] = []
+  if speaker_ids is not None and len(speaker_ids) == len(orig):
+    by_spk: Dict[str, List[int]] = {}
+    for idx, spk in enumerate(speaker_ids):
+      by_spk.setdefault(str(spk), []).append(idx)
+    for idxs in by_spk.values():
+      if len(idxs) >= 2:
+        for i_pos, a in enumerate(idxs):
+          for j_pos, b in enumerate(idxs):
+            if i_pos == j_pos:
+              continue
+            s_ow = float(np.dot(orig[a], w_w[b]))
+            s_owo = float(np.dot(orig[a], w_wo[b]))
+            cross_cos_o_w.append(s_ow)
+            cross_cos_o_wo.append(s_owo)
+            cross_abx.append(1.0 if s_ow > s_owo else 0.0)
+      if len(idxs) >= 3:
+        m = len(idxs)
+        for i_a in range(m):
+          for i_b in range(i_a + 1, m):
+            for i_c in range(m):
+              if i_c == i_a or i_c == i_b:
+                continue
+              a, b, c = idxs[i_a], idxs[i_b], idxs[i_c]
+              for pair_src, odd_src in ((w_w, w_wo), (w_wo, w_w)):
+                v0, v1, v2 = pair_src[a], pair_src[b], odd_src[c]
+                d01 = 1.0 - float(np.dot(v0, v1))
+                d02 = 1.0 - float(np.dot(v0, v2))
+                d12 = 1.0 - float(np.dot(v1, v2))
+                sums = [d01 + d02, d01 + d12, d02 + d12]
+                cross_hits.append(1.0 if int(np.argmax(sums)) == 2 else 0.0)
 
-  d_orig_wo = 1.0 - sim_o_wo
-  d_orig_w = 1.0 - sim_o_w
-  d_w_wo = 1.0 - sim_wo_w
-
-  # Discrete odd-one-out condition: W_wo is further from enrollment_orig than
-  # both (enrollment_orig, W_w) and (W_w, W_wo).
-  odd_one_out_hits = (d_orig_wo > d_orig_w) & (d_orig_wo > d_w_wo)
-  odd_one_out_rate = float(np.mean(odd_one_out_hits))
-  abx_pref_rate = float(np.mean(d_orig_w < d_orig_wo))
-  adv = float(np.mean(sim_o_w - sim_o_wo))
+  if cross_hits:
+    mean_o_w = float(np.mean(cross_cos_o_w))
+    mean_o_wo = float(np.mean(cross_cos_o_wo))
+    mean_wo_w = float(np.mean(np.sum(w_w * w_wo, axis=-1)))
+    tri_rate = float(np.mean(cross_hits))
+    abx_rate = float(np.mean(cross_abx))
+    num_trials = len(cross_hits)
+  else:
+    sim_o_wo = np.sum(orig * w_wo, axis=-1)
+    sim_o_w = np.sum(orig * w_w, axis=-1)
+    sim_wo_w = np.sum(w_w * w_wo, axis=-1)
+    d_orig_wo = 1.0 - sim_o_wo
+    d_orig_w = 1.0 - sim_o_w
+    d_w_wo = 1.0 - sim_wo_w
+    hits = (d_orig_wo > d_orig_w) & (d_orig_wo > d_w_wo)
+    mean_o_w = float(np.mean(sim_o_w))
+    mean_o_wo = float(np.mean(sim_o_wo))
+    mean_wo_w = float(np.mean(sim_wo_w))
+    tri_rate = float(np.mean(hits))
+    abx_rate = float(np.mean(d_orig_w < d_orig_wo))
+    num_trials = int(len(orig))
 
   return {
-      "mean_cosine_orig_vs_w_wo": float(np.mean(sim_o_wo)),
-      "mean_cosine_orig_vs_w_w": float(np.mean(sim_o_w)),
-      "mean_cosine_w_wo_vs_w_w": float(np.mean(sim_wo_w)),
-      "mean_cosine_advantage": adv,
-      "embedding_odd_one_out_identification_percent": float(
-          odd_one_out_rate * 100.0
+      "protocol": (
+          "cross_utterance_3afc_paper_sec3_4"
+          if cross_hits
+          else "same_utterance_3afc_fallback"
       ),
-      "triangle_test_identification_percent": float(odd_one_out_rate * 100.0),
-      "triangle_accuracy_percent": float(odd_one_out_rate * 100.0),
-      "abx_preference_percent": float(abx_pref_rate * 100.0),
-      "abx_preference_w_w_over_w_wo_percent": float(abx_pref_rate * 100.0),
+      "num_triangle_trials": int(num_trials),
+      "mean_cosine_orig_vs_w_wo": mean_o_wo,
+      "mean_cosine_orig_vs_w_w": mean_o_w,
+      "mean_cosine_w_wo_vs_w_w": mean_wo_w,
+      "mean_cosine_advantage": float(mean_o_w - mean_o_wo),
+      "embedding_odd_one_out_identification_percent": float(tri_rate * 100.0),
+      "triangle_test_identification_percent": float(tri_rate * 100.0),
+      "triangle_accuracy_percent": float(tri_rate * 100.0),
+      "abx_preference_percent": float(abx_rate * 100.0),
+      "abx_preference_w_w_over_w_wo_percent": float(abx_rate * 100.0),
       "random_chance_baseline_percent": 33.33,
   }

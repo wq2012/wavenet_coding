@@ -6,8 +6,8 @@ library_name: tensorflow
 tags:
 - audio
 - speaker-verification
-- lstmp
 - ge2e
+- speech-coding
 - wavenet
 - icassp2018
 - safetensors
@@ -18,68 +18,65 @@ datasets:
 - vctk
 ---
 
-# GE2E Speaker Verifier on 8-bit μ-law Speech (`V_mulaw`, ICASSP 2018)
+# GE2E Speaker Verifier — 8-bit μ-law Speech Domain (`V_mulaw`, ICASSP 2018, v0.3.0)
 
 **This is not an officially supported Google product.**
 
-> *This model repository is an open-source reproduction of the paper **W. Bastiaan Kleijn, Felicia S. C. Lim, Alejandro Luebs, Jan Skoglund, Florian Stimberg, Quan Wang, Thomas C. Walters, "WaveNet Based Low Rate Speech Coding," ICASSP 2018 (arXiv:1712.01120)**, created after the original publication using open-source frameworks and datasets.*
+> *This model repository is an open-source reproduction of the Section 3.4 speaker verification benchmark from **W. Bastiaan Kleijn, Felicia S. C. Lim, Alejandro Luebs, Jan Skoglund, Florian Stimberg, Quan Wang, and Thomas C. Walters, "WaveNet Based Low Rate Speech Coding," ICASSP 2018 ([arXiv:1712.01120](https://arxiv.org/abs/1712.01120))**, trained with Generalized End-to-End (`GE2E`) loss (Wan et al., ICASSP 2018, [arXiv:1710.10467](https://arxiv.org/abs/1710.10467)). The original paper was conducted using Google's internal codebase and infrastructure, not this library.*
 
 - **GitHub Repository**: [wq2012/wavenet_coding](https://github.com/wq2012/wavenet_coding)
 - **PyPI Package**: [`wavenet-coding`](https://pypi.org/project/wavenet-coding/)
+- **Hugging Face Collection**: [wq2012/wavenet-coding](https://huggingface.co/collections/wq2012/wavenet-coding)
 - **Interactive Demo Space**: [wq2012/wavenet-coding-demo](https://huggingface.co/spaces/wq2012/wavenet-coding-demo)
 
 ## Model Summary
 
-3-layer Projected-LSTM (`LSTMP`) text-independent speaker verification model (`128` LSTM units projected to `64` dimensions per layer over `40`-channel frame-level log-Mel filterbank features, followed by L2 normalization of the final recurrent frame state) trained with Generalized End-to-End (`GE2E`) softmax loss on 8-bit μ-law speech (Section 3.4 of Kleijn et al., ICASSP 2018, citing Wan et al., ICASSP 2018).
+3-layer Projected-LSTM (`LSTMP`) speaker embedding model trained strictly on **speaker-disjoint** 16 kHz 8-bit μ-law speech (`0` overlap with evaluation speakers):
+- **Input**: Sequential 40-channel log-Mel filterbank features (`25 ms` Hamming window, `10 ms` hop, `80–7600 Hz`, per-utterance CMVN).
+- **Architecture**: `3` layers of `LSTM(128) → Dense(64)` (`tanh` projection on layers 0–1, linear on layer 2) + temporal mean pooling + L2 normalization (**`308,928` parameters** across `15` tensors, **`100.0%` non-zero finite weights**).
 
-### Exported Artifacts Included in This Repository
+### Exported Files Included
 
-1. `model.safetensors`: Hugging Face SafeTensors FP32 weights.
-2. `config.json`: Complete model architecture specification (`num_lstm_layers=3`, `lstm_units=128`, `projection_dim=64`, `n_mels=40`).
-3. `saved_model/`: TensorFlow 2 SavedModel directory with serving signatures.
-4. `model_fp32.tflite` (`1,157,512` bytes) & `model_int8.tflite` (`558,856` bytes): Verified TensorFlow Lite flatbuffers.
-5. `model_f16.gguf` & `model_q4_k_m.gguf`: Verified GGUF v3 binary files (`15` tensors) for C++/edge inference.
-6. `training_metrics.json` & `evaluation_metrics.json`: Full training curves and benchmark evaluations on LibriSpeech (`test-clean`) and VCTK.
+1. `model.safetensors` (`1,237,024` bytes): SafeTensors FP32 weights.
+2. `config.json`: Complete verifier architecture specification.
+3. `saved_model/`: TensorFlow 2 SavedModel with serving signatures.
+4. `model_fp32.tflite` (`1,549,456` bytes) & `model_int8.tflite` (`668,224` bytes): Verified TFLite flatbuffers.
+5. `model_f16.gguf` (`618,848` bytes) & `model_q4_k_m.gguf` (`177,248` bytes): Verified GGUF v3 binaries (`15` tensors, spec-compliant `ggml block_q4_K`).
+6. `training_metadata.json` & `evaluation_metrics.json`: Full GE2E training progression and unseen-speaker EER evaluation metrics.
 
-## Training Progression (`training_metrics.json`)
+## Training Configuration
 
-- **Training Corpus**: `56` speakers (`160` training utterances + held-out utterances, `347.84 s` audio) from LibriSpeech `test-clean` + CSTR VCTK; evaluated on held-out speakers
-- **Wall-Clock Training Time**: `150.61 s` (`15` epochs)
-- **Initial GE2E Loss / Held-Out EER**: `3.2148` (`26.786%` eval EER, `18.692%` epoch-1 train EER)
-- **Final GE2E Loss / Held-Out EER**: **`0.3910`** (**`2.679%` eval EER**, `5.875%` train EER)
+- **Training Corpus**: `194` strictly speaker-disjoint speakers (`6,008` 8-bit μ-law utterances) from LibriSpeech `train-clean-100` + CSTR VCTK (`0` overlap with evaluation speakers).
+- **Optimization**: `3,000` GE2E steps (`32` speakers × `6` utterances/step, `160`-frame crops), AdamW (`1.5e-3 → 5e-5`, weight decay `1e-4`, EMA `0.995`).
+- **Training Loss**: Initial `3.6435` → Final **`0.0377`** (training-split EER `2.88%`).
 
-## Evaluation Results — Speaker Verification & Triangle Test (Section 3.4)
+## Unseen-Speaker Verification Results (32 Strictly Held-Out Speakers, 192 Utterances)
 
-| Benchmark / Dataset | 8-bit μ-law EER (%) [95% CI] | AMR-WB (23.05 kb/s) EER (%) [95% CI] | Parametric WaveNet `W_w` EER (%) [95% CI] | Parametric WaveNet `W_wo` EER (%) [95% CI] | 3-AFC Triangle Odd-One-Out (`W_wo` vs `33.33%` chance) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Paper Reported (WSJ0, Sec. 3.4)** | 8.4% | — | — | 15.8% | **41.0%** |
-| **Reproduced — LibriSpeech (`test-clean`, 8 spk, 16 utt)** | **2.68%** [0.89%, 10.73%] | **12.50%** [2.68%, 21.88%] | **12.50%** [3.12%, 37.50%] | **13.39%** [4.46%, 33.50%] | **93.75%** (ABX `93.75%`) |
-| **Reproduced — VCTK Corpus (8 spk, 16 utt)** | **12.95%** [4.46%, 37.51%] | **14.29%** [1.79%, 29.48%] | **14.29%** [5.80%, 26.40%] | **24.11%** [12.94%, 33.49%] | **87.50%** (ABX `87.50%`) |
+Each corpus evaluates all `240` genuine pairs and `4,320` impostor pairs with 95% bootstrap confidence intervals (`1.6 s` single-crop protocol):
 
-## Usage Examples
+| Corpus (`16` unseen speakers × `6` utts) | Original 16 kHz EER (%) | 8-bit μ-law EER (%) | WaveNet `W_w` 2.4k EER (%) | WaveNet `W_wo` 2.4k EER (%) | `libcodec2` 2.4k EER (%) | Cross-Utterance 3-AFC Triangle (`W_w` vs `W_wo`, chance `33.33%`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **LibriSpeech `test-clean`** | 25.08% [22.1, 28.3] | **23.90%** [21.2, 27.1] | **33.30%** [30.4, 36.2] | **33.46%** [31.2, 36.1] | 37.15% [34.2, 40.5] | 32.71% (ABX `W_w > W_wo`: 51.25%) |
+| **CSTR VCTK** | 22.95% [19.9, 25.4] | **20.82%** [18.3, 24.2] | 30.94% [27.9, 34.7] | **30.02%** [28.0, 32.9] | 39.04% [35.3, 42.6] | 32.40% (ABX `W_w > W_wo`: 48.75%) |
 
-### Load SafeTensors & Extract L2-Normalized Speaker Embeddings (`wavenet-coding`)
+*(Using sliding-window embedding averaging across the full utterance reduces LibriSpeech unseen-speaker EER to `18.32%` on original 16 kHz and `25.98%` on `W_wo` 2.4 kb/s.)*
+
+## Usage Example
 
 ```python
-import json
-import os
 import numpy as np
 from huggingface_hub import snapshot_download
 from wavenet_coding import configs, dataset, export, model
 
 model_dir = snapshot_download("wq2012/wavenet-speaker-verifier-mulaw")
-with open(os.path.join(model_dir, "config.json"), "r", encoding="utf-8") as f:
-    cfg = configs.SpeakerVerifierConfig.from_dict(json.load(f))
+cfg = configs.icassp2018_speaker_verifier_config(coded_speech=False)
 verifier = model.build_speaker_verifier(cfg)
-export.load_safetensors_into_model(
-    verifier, os.path.join(model_dir, "model.safetensors")
-)
+export.load_safetensors_into_model(verifier, f"{model_dir}/model.safetensors")
 
-t = np.linspace(0.0, 0.5, 8000, endpoint=False, dtype=np.float32)
-waveform_16k = 0.12 * np.sin(2.0 * np.pi * 180.0 * t)
-mel_feats = dataset.extract_log_mel_features(waveform_16k, max_frames=80)
-embedding = verifier(mel_feats[np.newaxis, ...], training=False).numpy()[0]
-print("Embedding shape:", embedding.shape, "L2 norm:", np.linalg.norm(embedding))
+wav = dataset.load_audio_16k("utterance.wav")
+mel = dataset.extract_log_mel_features(wav, max_frames=160)[np.newaxis, :, :]
+embedding = verifier(mel, training=False).numpy()[0]
+print("L2-normalized 64-D d-vector norm:", float(np.linalg.norm(embedding)))
 ```
 
 ## Citation

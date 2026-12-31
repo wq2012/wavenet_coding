@@ -66,14 +66,26 @@ def parse_args() -> argparse.Namespace:
   parser.add_argument(
       "--max_eval_utterances",
       type=int,
-      default=16,
+      default=64,
       help="Maximum evaluation utterances to process.",
   )
   parser.add_argument(
       "--max_seconds",
       type=float,
-      default=2.2,
+      default=2.4,
       help="Maximum duration in seconds per utterance.",
+  )
+  parser.add_argument(
+      "--temperature",
+      type=float,
+      default=0.85,
+      help="Sampling temperature for autoregressive parametric synthesis.",
+  )
+  parser.add_argument(
+      "--batch_size",
+      type=int,
+      default=16,
+      help="Batch size for autoregressive WaveNet synthesis.",
   )
   return parser.parse_args()
 
@@ -260,7 +272,35 @@ def main() -> None:
   verifier_coded = _load_or_default_verifier(
       args.models_dir, "wavenet_speaker_verifier_coded"
   )
-  c2_coder = codec2.Codec2ParametricCoder()
+
+  wavs: List[np.ndarray] = []
+  speaker_ids: List[str] = []
+  conds: List[np.ndarray] = []
+  for spk_id, wav_path in eval_pairs:
+    wav = dataset.load_audio_16k(wav_path, max_seconds=args.max_seconds)
+    wav = dataset.trim_silence(wav)
+    n_frames = max(1, wav.size // 160)
+    wav = wav[:n_frames * 160]
+    wavs.append(wav)
+    speaker_ids.append(spk_id)
+    conds.append(w_wo_codec.encode(wav)["conditioning"])
+
+  # Batched genuine autoregressive synthesis for W_wo and W_w
+  w_wo_wavs: List[np.ndarray] = []
+  w_w_wavs: List[np.ndarray] = []
+  bs = max(1, args.batch_size)
+  for start in range(0, len(conds), bs):
+    chunk = conds[start:start + bs]
+    w_wo_wavs.extend(
+        w_wo_codec.decode_batch(
+            chunk, temperature=args.temperature, seed=42 + start
+        )
+    )
+    w_w_wavs.extend(
+        w_w_codec.decode_batch(
+            chunk, temperature=args.temperature, seed=42 + start
+        )
+    )
 
   rate_records: List[Dict[str, float]] = []
   codec_metrics: Dict[str, List[Dict[str, float]]] = {}
@@ -272,32 +312,34 @@ def main() -> None:
   melp_feats: List[np.ndarray] = []
   speex_feats: List[np.ndarray] = []
   amr_feats: List[np.ndarray] = []
-  speaker_ids: List[str] = []
 
   first_wav = None
   first_entropy = None
 
-  for idx, (spk_id, wav_path) in enumerate(eval_pairs):
-    wav = dataset.load_audio_16k(wav_path, max_seconds=args.max_seconds)
-    wav = dataset.trim_silence(wav)
-    n_frames = max(1, wav.size // 160)
-    wav = wav[: n_frames * 160]
-
-    # 1. Closed-loop WaveNet Waveform Coder (WW)
+  for idx, wav in enumerate(wavs):
     ww_out = ww_codec.encode_and_decode(wav, run_arithmetic_coder=True)
     rm = ww_out["rate_metrics"]
     if first_wav is None:
       first_wav = wav
       first_entropy = ww_out["instantaneous_entropy_bits"]
 
-    # 2. Parametric WaveNet Coders (W_wo and W_w) + Hybrid Mode-Switching
-    w_wo_out = w_wo_codec.encode_and_decode(wav, seed=42 + idx)
-    w_w_out = w_w_codec.encode_and_decode(wav, seed=42 + idx)
+    wo_rates = w_wo_codec.compute_conditional_rates(wav, conds[idx])
+    ww_p_rates = w_w_codec.compute_conditional_rates(wav, conds[idx])
+    rm_wo = wo_rates["rate_metrics"]
+    rm_w = ww_p_rates["rate_metrics"]
+
+    w_w_out = {
+        "reconstructed_waveform": w_w_wavs[idx],
+        "probabilities": ww_p_rates["probabilities"],
+    }
     hybrid_out = hybrid_codec.encode_and_decode(
-        wav, seed=42 + idx, ww_out=ww_out, wp_out=w_w_out
+        wav,
+        temperature=args.temperature,
+        seed=42 + idx,
+        ww_out=ww_out,
+        wp_out=w_w_out,
     )
-    rm_wo = w_wo_out["conditional_rate_metrics"]
-    rm_w = w_w_out["conditional_rate_metrics"]
+
     rate_records.append(
         {
             "mean_entropy_bits_per_sample": rm["mean_entropy_bits_per_sample"],
@@ -309,10 +351,16 @@ def main() -> None:
                 rm["cross_entropy_bits_per_sample"] * np.log(2.0)
             ),
             "cross_entropy_rate_kbps": rm["cross_entropy_rate_kbps"],
+            "w_wo_mean_entropy_bits_per_sample": rm_wo[
+                "mean_entropy_bits_per_sample"
+            ],
             "w_wo_cross_entropy_bits_per_sample": rm_wo[
                 "cross_entropy_bits_per_sample"
             ],
             "w_wo_cross_entropy_rate_kbps": rm_wo["cross_entropy_rate_kbps"],
+            "w_w_mean_entropy_bits_per_sample": rm_w[
+                "mean_entropy_bits_per_sample"
+            ],
             "w_w_cross_entropy_bits_per_sample": rm_w[
                 "cross_entropy_bits_per_sample"
             ],
@@ -330,12 +378,10 @@ def main() -> None:
         }
     )
 
-    # 3. Reference Baseline Codecs
-    frames, _ = c2_coder.encode_to_conditioning(wav)
-    c2_wav = c2_coder.synthesize_codec2_baseline(frames)[: wav.size]
-    melp_wav = codec2.run_melp_baseline(wav)[: wav.size]
-    speex_wav = codec2.run_speex_lowrate_baseline(wav)[: wav.size]
-    amr_wav = codec2.run_amr_wb_baseline(wav)[: wav.size]
+    c2_wav = codec2.run_codec2_2400_baseline(wav)[:wav.size]
+    melp_wav = codec2.run_melp_baseline(wav)[:wav.size]
+    speex_wav = codec2.run_speex_lowrate_baseline(wav)[:wav.size]
+    amr_wav = codec2.run_amr_wb_baseline(wav)[:wav.size]
     mulaw_wav = codec2.mulaw_dequantize(codec2.mulaw_quantize(wav, 255), 255)
 
     systems = {
@@ -350,14 +396,8 @@ def main() -> None:
             hybrid_out["average_bitrate_kbps"],
         ),
         "AMR-WB (23.05 kb/s)": (amr_wav, 23.05),
-        "WaveNet Parametric (W_w, 2.4 kb/s)": (
-            w_w_out["reconstructed_waveform"],
-            2.4,
-        ),
-        "WaveNet Parametric (W_wo, 2.4 kb/s)": (
-            w_wo_out["reconstructed_waveform"],
-            2.4,
-        ),
+        "WaveNet Parametric (W_w, 2.4 kb/s)": (w_w_wavs[idx], 2.4),
+        "WaveNet Parametric (W_wo, 2.4 kb/s)": (w_wo_wavs[idx], 2.4),
         "MELP (2.4 kb/s)": (melp_wav, 2.4),
         "Codec 2 (2.4 kb/s)": (c2_wav, 2.4),
         "Speex (2.15 kb/s)": (speex_wav, 2.15),
@@ -372,18 +412,15 @@ def main() -> None:
       if name == "Reference (16 kHz)":
         pesq_wb = 4.644
         stoi_val = 1.0
-        mos_lqo = 4.644
       else:
         pesq_wb = evaluation.compute_pesq_wb_mos_lqo(wav, deg_wav)
         stoi_val = evaluation.compute_stoi(wav, deg_wav)
-        mos_lqo = evaluation.compute_objective_mos_lqo(wav, deg_wav)
       codec_metrics.setdefault(name, []).append(
           {
               "bitrate_kbps": float(kbps),
               "pesq_wb_mos_lqo": float(pesq_wb),
               "stoi": float(stoi_val),
               "f0_rmse_hz": float(f0_rmse),
-              "objective_mos_lqo": float(mos_lqo),
               "mcd_db": float(mcd),
               "lsd_db": float(lsd),
               "segmental_snr_db": float(segsnr),
@@ -391,31 +428,24 @@ def main() -> None:
           }
       )
 
-    # 4. Speaker verification features (Section 3.4, 120 frames)
     mulaw_feats.append(
-        dataset.extract_log_mel_features(mulaw_wav, max_frames=120)
+        dataset.extract_log_mel_features(mulaw_wav, max_frames=160)
     )
     w_wo_feats.append(
-        dataset.extract_log_mel_features(
-            w_wo_out["reconstructed_waveform"], max_frames=120
-        )
+        dataset.extract_log_mel_features(w_wo_wavs[idx], max_frames=160)
     )
     w_w_feats.append(
-        dataset.extract_log_mel_features(
-            w_w_out["reconstructed_waveform"], max_frames=120
-        )
+        dataset.extract_log_mel_features(w_w_wavs[idx], max_frames=160)
     )
-    c2_feats.append(dataset.extract_log_mel_features(c2_wav, max_frames=120))
+    c2_feats.append(dataset.extract_log_mel_features(c2_wav, max_frames=160))
     melp_feats.append(
-        dataset.extract_log_mel_features(melp_wav, max_frames=120)
+        dataset.extract_log_mel_features(melp_wav, max_frames=160)
     )
     speex_feats.append(
-        dataset.extract_log_mel_features(speex_wav, max_frames=120)
+        dataset.extract_log_mel_features(speex_wav, max_frames=160)
     )
-    amr_feats.append(dataset.extract_log_mel_features(amr_wav, max_frames=120))
-    speaker_ids.append(spk_id)
+    amr_feats.append(dataset.extract_log_mel_features(amr_wav, max_frames=160))
 
-  # Aggregate waveform coding rates
   waveform_rate_summary = {
       "mean_entropy_bits_per_sample": round(
           float(
@@ -451,6 +481,17 @@ def main() -> None:
           float(np.mean([r["cross_entropy_rate_kbps"] for r in rate_records])),
           2,
       ),
+      "wavenet_parametric_w_wo_mean_entropy_bits_per_sample": round(
+          float(
+              np.mean(
+                  [
+                      r["w_wo_mean_entropy_bits_per_sample"]
+                      for r in rate_records
+                  ]
+              )
+          ),
+          4,
+      ),
       "wavenet_parametric_w_wo_cross_entropy_bits_per_sample": round(
           float(
               np.mean(
@@ -467,6 +508,17 @@ def main() -> None:
               np.mean([r["w_wo_cross_entropy_rate_kbps"] for r in rate_records])
           ),
           2,
+      ),
+      "wavenet_parametric_w_w_mean_entropy_bits_per_sample": round(
+          float(
+              np.mean(
+                  [
+                      r["w_w_mean_entropy_bits_per_sample"]
+                      for r in rate_records
+                  ]
+              )
+          ),
+          4,
       ),
       "wavenet_parametric_w_w_cross_entropy_bits_per_sample": round(
           float(
@@ -507,31 +559,40 @@ def main() -> None:
       ),
   }
 
-  # Aggregate codec quality comparison
   codec_summary: Dict[str, Dict[str, float]] = {}
   for name, items in codec_metrics.items():
     codec_summary[name] = {
-        k: round(float(np.mean([it[k] for it in items])), 3)
+        k: round(float(np.nanmean([it[k] for it in items])), 3)
         for k in items[0].keys()
     }
 
-  # Speaker verification EER and Triangle Test (Section 3.4)
-  mulaw_x = np.asarray(mulaw_feats, dtype=np.float32)
-  w_wo_x = np.asarray(w_wo_feats, dtype=np.float32)
-  w_w_x = np.asarray(w_w_feats, dtype=np.float32)
-  c2_x = np.asarray(c2_feats, dtype=np.float32)
-  melp_x = np.asarray(melp_feats, dtype=np.float32)
-  speex_x = np.asarray(speex_feats, dtype=np.float32)
-  amr_x = np.asarray(amr_feats, dtype=np.float32)
-
-  emb_mulaw = verifier_mulaw(mulaw_x, training=False).numpy()
-  emb_w_wo_mulaw_model = verifier_mulaw(w_wo_x, training=False).numpy()
-  emb_w_w_mulaw_model = verifier_mulaw(w_w_x, training=False).numpy()
-  emb_w_wo_coded_model = verifier_coded(w_wo_x, training=False).numpy()
-  emb_c2 = verifier_mulaw(c2_x, training=False).numpy()
-  emb_melp = verifier_mulaw(melp_x, training=False).numpy()
-  emb_speex = verifier_mulaw(speex_x, training=False).numpy()
-  emb_amr = verifier_mulaw(amr_x, training=False).numpy()
+  emb_mulaw = verifier_mulaw(
+      np.asarray(mulaw_feats, dtype=np.float32), training=False
+  ).numpy()
+  emb_w_wo_mulaw_model = verifier_mulaw(
+      np.asarray(w_wo_feats, dtype=np.float32), training=False
+  ).numpy()
+  emb_w_w_mulaw_model = verifier_mulaw(
+      np.asarray(w_w_feats, dtype=np.float32), training=False
+  ).numpy()
+  emb_w_wo_coded_model = verifier_coded(
+      np.asarray(w_wo_feats, dtype=np.float32), training=False
+  ).numpy()
+  emb_w_w_coded_model = verifier_coded(
+      np.asarray(w_w_feats, dtype=np.float32), training=False
+  ).numpy()
+  emb_c2 = verifier_mulaw(
+      np.asarray(c2_feats, dtype=np.float32), training=False
+  ).numpy()
+  emb_melp = verifier_mulaw(
+      np.asarray(melp_feats, dtype=np.float32), training=False
+  ).numpy()
+  emb_speex = verifier_mulaw(
+      np.asarray(speex_feats, dtype=np.float32), training=False
+  ).numpy()
+  emb_amr = verifier_mulaw(
+      np.asarray(amr_feats, dtype=np.float32), training=False
+  ).numpy()
 
   eer_mulaw = evaluation.evaluate_speaker_verification_eer(
       emb_mulaw, speaker_ids
@@ -545,6 +606,9 @@ def main() -> None:
   eer_w_w = evaluation.evaluate_speaker_verification_eer(
       emb_w_w_mulaw_model, speaker_ids
   )
+  eer_w_w_coded = evaluation.evaluate_speaker_verification_eer(
+      emb_w_w_coded_model, speaker_ids
+  )
   eer_c2 = evaluation.evaluate_speaker_verification_eer(emb_c2, speaker_ids)
   eer_melp = evaluation.evaluate_speaker_verification_eer(
       emb_melp, speaker_ids
@@ -555,7 +619,10 @@ def main() -> None:
   eer_amr = evaluation.evaluate_speaker_verification_eer(emb_amr, speaker_ids)
 
   triangle = evaluation.evaluate_triangle_speaker_discriminability(
-      emb_mulaw, emb_w_wo_mulaw_model, emb_w_w_mulaw_model
+      emb_mulaw,
+      emb_w_wo_mulaw_model,
+      emb_w_w_mulaw_model,
+      speaker_ids=speaker_ids,
   )
 
   if args.plots_dir:
@@ -574,12 +641,14 @@ def main() -> None:
     )
 
   full_results = {
-      "num_eval_utterances": len(eval_pairs),
+      "num_eval_utterances": len(wavs),
+      "num_eval_speakers": len(set(speaker_ids)),
       "section_3_2_waveform_coding_rates": waveform_rate_summary,
       "section_3_3_codec_comparison": codec_summary,
       "section_3_4_speaker_identification": {
           "mulaw_speech_eer": eer_mulaw,
           "wavenet_parametric_w_w_eer": eer_w_w,
+          "wavenet_parametric_w_w_eer_coded_verifier": eer_w_w_coded,
           "wavenet_parametric_w_wo_eer_mulaw_verifier": eer_w_wo_mulaw,
           "wavenet_parametric_w_wo_eer": eer_w_wo,
           "codec2_2400_eer": eer_c2,

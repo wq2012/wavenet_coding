@@ -181,6 +181,71 @@ def arithmetic_encode_sequence(
   return byte_arr, int(num_bits)
 
 
+class StreamingArithmeticDecoder:
+  """Incremental 32-bit arithmetic decoder for standalone WaveNet decoding."""
+
+  def __init__(self, bitstream: bytes, total_freq: int = 65536) -> None:
+    self.total = int(total_freq)
+    self.in_bits = np.unpackbits(
+        np.frombuffer(bitstream, dtype=np.uint8)
+    ).tolist()
+    self.n_in_bits = len(self.in_bits)
+    self.bit_pos = 0
+
+    self.state_bits = 32
+    full = 1 << self.state_bits
+    self.half = full >> 1
+    self.quarter = self.half >> 1
+    self.three_quarters = self.quarter * 3
+    self.mask = full - 1
+
+    self.low = 0
+    self.high = self.mask
+    self.value = 0
+    for _ in range(self.state_bits):
+      self.value = (self.value << 1) | self._read_bit()
+
+  def _read_bit(self) -> int:
+    if self.bit_pos < self.n_in_bits:
+      val = self.in_bits[self.bit_pos]
+      self.bit_pos += 1
+      return val
+    return 0
+
+  def decode_step(self, probs_1d: np.ndarray) -> int:
+    """Decodes one symbol given the causal WaveNet pmf q^{(i)}."""
+    cdf = _probs_to_cdf(probs_1d, total_freq=self.total)
+    max_sym = cdf.shape[0] - 2
+    span = self.high - self.low + 1
+    scaled_val = ((self.value - self.low + 1) * self.total - 1) // span
+    sym = int(np.searchsorted(cdf[1:], scaled_val, side="right"))
+    if sym > max_sym:
+      sym = max_sym
+
+    c_low = int(cdf[sym])
+    c_high = int(cdf[sym + 1])
+    self.high = self.low + (span * c_high) // self.total - 1
+    self.low = self.low + (span * c_low) // self.total
+
+    while True:
+      if self.high < self.half:
+        pass
+      elif self.low >= self.half:
+        self.value -= self.half
+        self.low -= self.half
+        self.high -= self.half
+      elif self.low >= self.quarter and self.high < self.three_quarters:
+        self.value -= self.quarter
+        self.low -= self.quarter
+        self.high -= self.quarter
+      else:
+        break
+      self.low = (self.low << 1) & self.mask
+      self.high = ((self.high << 1) | 1) & self.mask
+      self.value = ((self.value << 1) | self._read_bit()) & self.mask
+    return sym
+
+
 def arithmetic_decode_sequence(
     bitstream: bytes,
     probs_seq: np.ndarray,
@@ -188,71 +253,10 @@ def arithmetic_decode_sequence(
   """Losslessly decodes quantization indices {n_i} from Arithmetic Coding."""
   probs = np.asarray(probs_seq, dtype=np.float64)
   num_samples = int(probs.shape[0])
-  total = 65536
-  cdfs = _probs_matrix_to_cdfs(probs, total_freq=total)
-
-  in_bits = np.unpackbits(
-      np.frombuffer(bitstream, dtype=np.uint8)
-  ).tolist()
-
-  state_bits = 32
-  full = 1 << state_bits
-  half = full >> 1
-  quarter = half >> 1
-  three_quarters = quarter * 3
-  mask = full - 1
-
-  bit_pos = 0
-  n_in_bits = len(in_bits)
-
-  def _read_bit() -> int:
-    nonlocal bit_pos
-    if bit_pos < n_in_bits:
-      val = in_bits[bit_pos]
-      bit_pos += 1
-      return val
-    return 0
-
-  value = 0
-  for _ in range(state_bits):
-    value = (value << 1) | _read_bit()
-
-  low = 0
-  high = mask
+  decoder = StreamingArithmeticDecoder(bitstream, total_freq=65536)
   decoded = np.zeros(num_samples, dtype=np.int32)
-  max_sym = cdfs.shape[1] - 2
-
   for t in range(num_samples):
-    cdf = cdfs[t]
-    span = high - low + 1
-    scaled_val = ((value - low + 1) * total - 1) // span
-    sym = int(np.searchsorted(cdf[1:], scaled_val, side="right"))
-    if sym > max_sym:
-      sym = max_sym
-    decoded[t] = sym
-
-    c_low = int(cdf[sym])
-    c_high = int(cdf[sym + 1])
-    high = low + (span * c_high) // total - 1
-    low = low + (span * c_low) // total
-
-    while True:
-      if high < half:
-        pass
-      elif low >= half:
-        value -= half
-        low -= half
-        high -= half
-      elif low >= quarter and high < three_quarters:
-        value -= quarter
-        low -= quarter
-        high -= quarter
-      else:
-        break
-      low = (low << 1) & mask
-      high = ((high << 1) | 1) & mask
-      value = ((value << 1) | _read_bit()) & mask
-
+    decoded[t] = decoder.decode_step(probs[t])
   return decoded
 
 

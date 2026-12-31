@@ -18,58 +18,57 @@ datasets:
 - vctk
 ---
 
-# WaveNet Closed-Loop Waveform Speech Coder (`WW`, ICASSP 2018)
+# WaveNet Closed-Loop Waveform Speech Coder (`WW`, ICASSP 2018, v0.3.0)
 
 **This is not an officially supported Google product.**
 
-> *This model repository is an open-source reproduction of the paper **W. Bastiaan Kleijn, Felicia S. C. Lim, Alejandro Luebs, Jan Skoglund, Florian Stimberg, Quan Wang, Thomas C. Walters, "WaveNet Based Low Rate Speech Coding," ICASSP 2018 (arXiv:1712.01120)**, created after the original publication using open-source frameworks and datasets.*
+> *This model repository is an open-source reproduction of **W. Bastiaan Kleijn, Felicia S. C. Lim, Alejandro Luebs, Jan Skoglund, Florian Stimberg, Quan Wang, and Thomas C. Walters, "WaveNet Based Low Rate Speech Coding," ICASSP 2018 ([arXiv:1712.01120](https://arxiv.org/abs/1712.01120))**, created after the original publication using open-source frameworks and public datasets. The original paper was conducted using Google's internal codebase and infrastructure, not this library.*
 
 - **GitHub Repository**: [wq2012/wavenet_coding](https://github.com/wq2012/wavenet_coding)
 - **PyPI Package**: [`wavenet-coding`](https://pypi.org/project/wavenet-coding/)
+- **Hugging Face Collection**: [wq2012/wavenet-coding](https://huggingface.co/collections/wq2012/wavenet-coding)
 - **Interactive Demo Space**: [wq2012/wavenet-coding-demo](https://huggingface.co/spaces/wq2012/wavenet-coding-demo)
 
 ## Model Summary
 
-Unconditioned closed-loop autoregressive WaveNet speech coder (`WW`, Section 2.3 & Section 3.2) predicting 256-level 8-bit μ-law categorical posteriors at 16 kHz (`2` blocks × `10` dilated causal residual layers) paired with a bit-exact 32-bit integer arithmetic coder.
+Unconditioned closed-loop autoregressive WaveNet speech coder (`WW`, Sections 2.3 & 3.2) predicting 256-level 8-bit μ-law categorical posteriors at 16 kHz:
+- **Architecture**: `3` blocks × `10` dilated causal gated residual layers (`30` layers total, dilations `1..512`, receptive field `3,071` samples / `191.9 ms`, `Embedding(256, 64)`, `64` residual/dilation channels, `128` skip channels, **`939,776` parameters** across `245` tensors, **`100.0%` non-zero finite weights**).
+- **Lossless Coding**: Paired with a bit-exact 32-bit integer streaming arithmetic coder executing the deterministic `IncrementalWaveNetEngine` at both sender and receiver (`encode_bitstream` → `decode_bitstream`).
 
-### Exported Artifacts Included in This Repository
+### Exported Files Included
 
-1. `model.safetensors`: Hugging Face SafeTensors FP32 weights.
-2. `config.json`: Complete model architecture and hyperparameter specification (`mode="waveform"`, `use_conditioning=False`).
-3. `saved_model/`: TensorFlow 2 SavedModel directory with serving signatures.
-4. `model_fp32.tflite` (`1,114,152` bytes) & `model_int8.tflite` (`238,392` bytes): Verified TensorFlow Lite flatbuffers.
-5. `model_f16.gguf` & `model_q4_k_m.gguf`: Verified GGUF v3 binary files (`164` tensors) for C++/edge inference.
-6. `training_metrics.json` & `evaluation_metrics.json`: Full training curves and benchmark evaluations on LibriSpeech (`test-clean`) and VCTK.
+1. `model.safetensors` (`3,780,288` bytes): SafeTensors FP32 weights.
+2. `config.json`: Complete architecture specification (`mode="waveform"`, `use_conditioning=False`).
+3. `saved_model/`: TensorFlow 2 SavedModel with serving signatures.
+4. `model_fp32.tflite` (`3,962,320` bytes) & `model_int8.tflite` (`1,295,752` bytes): Verified TFLite flatbuffers.
+5. `model_f16.gguf` (`1,894,208` bytes) & `model_q4_k_m.gguf` (`557,632` bytes): Verified GGUF v3 binaries (`245` tensors, spec-compliant `ggml block_q4_K`).
+6. `training_metadata.json` & `evaluation_metrics.json`: Full training curve and 192-utterance LibriSpeech + VCTK evaluation metrics.
 
-## Training Progression (`training_metrics.json`)
+## Training Configuration
 
-- **Training Corpus**: `48` speaker-disjoint utterances (`64` windows, `105.82 s` audio) from LibriSpeech `test-clean` + CSTR VCTK at 16 kHz (`-18.4 dBFS` active level)
-- **Wall-Clock Training Time**: `35.48 s` (`15` epochs)
-- **Initial Eval Cross-Entropy**: `7.8660` bits/sample (`5.4523` nats/sample)
-- **Final Eval Cross-Entropy**: `4.8773` bits/sample (`3.3807` nats/sample, train: `5.4709` bits/sample)
+- **Training Corpus**: `194` strictly speaker-disjoint speakers (`6,008` utterances, `6.44` hours) from LibriSpeech `train-clean-100` + CSTR VCTK (`0` overlap with evaluation speakers).
+- **Optimization**: `30,000` steps, batch size `32` × `4,800` samples (`300 ms`), Adam with cosine decay (`1e-3 → 5e-5`), gradient clipping `1.0`, EMA `0.999`.
+- **Held-Out Cross-Entropy Progression**: Initial `8.0364` bits/sample → Final **`3.9151`** bits/sample (LibriSpeech 96 utts) / **`3.2329`** bits/sample (VCTK 96 utts).
 
-## Evaluation Results — Closed-Loop Waveform Coding Rates (Section 3.2)
+## Evaluation Results (192 Held-Out Utterances Across 32 Speakers)
 
-| Dataset / Split | Mean Conditional Entropy H̄ (bits/sample) | Theoretical Lower-Bound Bitrate (kb/s) | Cross-Entropy Rate R (bits/sample) | Cross-Entropy Bitrate (kb/s) | Active Arithmetic Coded Rate (bits/sample) | Active Arithmetic Bitrate (kb/s) | Arithmetic Coder Lossless Match Rate |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Paper Reported (WSJ0, Sec. 3.2, 60-layer conditioned WW)** | 2.61 | ~42.0 | 2.62 (2.65 Eq. 3 gen. rate) | ~42.0 | — | — | — |
-| **Reproduced — LibriSpeech (`test-clean`, 16 utt)** | **6.0642** | **97.03** | **5.5285** (3.8320 nats) | **88.46** | **5.5230** | **88.37** | **100.0% (16/16)** |
-| **Reproduced — VCTK Corpus (16 utt)** | **6.0231** | **96.37** | **5.3500** (3.7083 nats) | **85.60** | **5.3485** | **85.58** | **100.0% (16/16)** |
+| Dataset / Split | Mean Entropy H̄ (bits/sample) | Cross-Entropy R (bits/sample) | Raw Arithmetic Bitrate (kb/s) | Active Arithmetic Bitrate (kb/s) | PESQ-WB ↑ | STOI ↑ | MCD (dB) ↓ | Lossless Match |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Paper Reported (WSJ0, Sec. 3.2, 60-layer)** | 2.61 | 2.62 | — | ~42.0 | — | — | — | — |
+| **LibriSpeech `test-clean` (96 utts, 16 spks)** | **3.9322** | **3.9552** | **62.04** | **63.33** | **4.290** | **0.9992** | **0.319** | **100.0% (96/96)** |
+| **CSTR VCTK (96 utts, 16 spks)** | **3.3212** | **3.3210** | **52.21** | **53.19** | **3.957** | **0.9989** | **0.450** | **100.0% (96/96)** |
 
-### Waveform Quality Comparison (`WW` vs. 8-bit μ-law & 16 kHz Reference)
+### Sibling Models in `wq2012/wavenet-coding`
 
-| Dataset | Codec | Bitrate (kb/s) | ITU-T P.862.2 PESQ-WB ↑ | STOI (0–1) ↑ | F0 RMSE (Hz) ↓ | MCD (dB) ↓ | LSD (dB) ↓ | SegSNR (dB) ↑ | High-Band (4–8 kHz) Energy (%) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **LibriSpeech (`test-clean`)** | **Reference (16 kHz)** | 256.00 | 4.644 | 1.000 | 0.000 | 0.000 | 0.000 | 45.000 | 5.378% |
-| **LibriSpeech (`test-clean`)** | **8-bit μ-law (128 kb/s)** | 128.00 | 4.141 | 0.999 | 0.103 | 0.470 | 0.870 | 35.144 | 5.388% |
-| **LibriSpeech (`test-clean`)** | **WaveNet Waveform (`WW`)** | **88.46 (88.37 active)** | **4.141** | **0.999** | **0.103** | **0.470** | **0.870** | **35.144** | **5.388%** |
-| **VCTK Corpus** | **Reference (16 kHz)** | 256.00 | 4.644 | 1.000 | 0.000 | 0.000 | 0.000 | 45.000 | 1.604% |
-| **VCTK Corpus** | **8-bit μ-law (128 kb/s)** | 128.00 | 3.721 | 0.999 | 0.121 | 0.552 | 0.860 | 34.748 | 1.613% |
-| **VCTK Corpus** | **WaveNet Waveform (`WW`)** | **85.60 (85.58 active)** | **3.721** | **0.999** | **0.121** | **0.552** | **0.860** | **34.748** | **1.613%** |
+| Model | Role | Held-Out LibriSpeech / VCTK Metric |
+| :--- | :--- | :--- |
+| **[`wq2012/wavenet-waveform-coder`](https://huggingface.co/wq2012/wavenet-waveform-coder)** (this repo) | Closed-loop lossless waveform coder (`WW`) | `62.04` / `52.21 kb/s` (`100%` lossless) |
+| [`wq2012/wavenet-parametric-2400-speaker-independent`](https://huggingface.co/wq2012/wavenet-parametric-2400-speaker-independent) | 2.40 kb/s speaker-disjoint WaveNet (`W_wo`) | MCD `5.662` / `5.117 dB`, `R = 3.8009` / `3.1952` b/s |
+| [`wq2012/wavenet-parametric-2400-speaker-overlapping`](https://huggingface.co/wq2012/wavenet-parametric-2400-speaker-overlapping) | 2.40 kb/s speaker-overlapping WaveNet (`W_w`) | MCD `5.564` / `5.098 dB`, `R = 3.7762` / `3.1809` b/s |
+| [`wq2012/wavenet-speaker-verifier-mulaw`](https://huggingface.co/wq2012/wavenet-speaker-verifier-mulaw) | 3-layer LSTMP GE2E verifier (`V_mulaw`) | Unseen μ-law EER `23.90%` / `20.82%` |
+| [`wq2012/wavenet-speaker-verifier-coded`](https://huggingface.co/wq2012/wavenet-speaker-verifier-coded) | 3-layer LSTMP GE2E verifier (`V_coded`) | Unseen `W_wo` EER `37.07%` / `37.92%` |
 
-## Usage Examples
-
-### Load SafeTensors in Python (`wavenet-coding`)
+## Usage Example
 
 ```python
 import numpy as np
@@ -79,31 +78,12 @@ from wavenet_coding import inference
 model_dir = snapshot_download("wq2012/wavenet-waveform-coder")
 codec = inference.WaveNetWaveformCodec.from_pretrained(model_dir)
 
-t = np.linspace(0.0, 0.2, 3200, endpoint=False, dtype=np.float32)
+t = np.linspace(0.0, 0.1, 1600, endpoint=False, dtype=np.float32)
 waveform_16k = 0.12 * np.sin(2.0 * np.pi * 180.0 * t)
-result = codec.encode_and_decode(waveform_16k, run_arithmetic_coder=True)
-print("Lossless exact match:", result["lossless_exact_match"])
-print("Active arithmetic rate (kb/s):", result["arithmetic_kbps_active"])
-```
-
-### Run TFLite Flatbuffer (`model_int8.tflite`)
-
-```python
-import tensorflow as tf
-
-interpreter = tf.lite.Interpreter(model_path="model_int8.tflite")
-interpreter.allocate_tensors()
-input_details = interpreter.get_input_details()
-output_details = interpreter.get_output_details()
-```
-
-### Inspect GGUF v3 Binary (`model_q4_k_m.gguf`)
-
-```python
-from wavenet_coding import export
-
-header = export.inspect_gguf_header("model_q4_k_m.gguf")
-print(header)
+bitstream = codec.encode_bitstream(waveform_16k)
+decoded = codec.decode_bitstream(bitstream)
+print("Bitstream bytes:", len(bitstream))
+print("Decoded samples:", decoded["num_samples"])
 ```
 
 ## Citation

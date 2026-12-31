@@ -2,7 +2,7 @@
 
 import setuptools
 
-VERSION = "0.2.2"
+VERSION = "0.3.0"
 
 with open("README.md", "r", encoding="utf-8") as file_object:
   LONG_DESCRIPTION = file_object.read()
@@ -26,13 +26,22 @@ setuptools.setup(
     packages=setuptools.find_packages(
         include=["wavenet_coding", "wavenet_coding.*"]
     ),
-    scripts=[
-        "scripts/prepare_data.py",
-        "scripts/train.py",
-        "scripts/evaluate.py",
-        "scripts/export_model.py",
-        "scripts/inference.py",
-    ],
+    entry_points={
+        "console_scripts": [
+            "wavenet-coding-infer=wavenet_coding.cli:infer_main",
+        ],
+    },
+    extras_require={
+        "eval": ["pesq>=0.0.4", "pystoi>=0.4.1"],
+        "dev": [
+            "pesq>=0.0.4",
+            "pystoi>=0.4.1",
+            "flake8",
+            "coverage",
+            "matplotlib",
+            "pdoc",
+        ],
+    },
     classifiers=[
         "Programming Language :: Python :: 3",
         "License :: OSI Approved :: Apache Software License",

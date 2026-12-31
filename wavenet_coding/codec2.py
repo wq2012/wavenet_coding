@@ -15,7 +15,6 @@
 """Parametric Codec 2 (2.4 kb/s), ITU-T G.711 mu-law, and reference coders."""
 
 import ctypes
-import ctypes.util
 import dataclasses
 import struct
 from typing import Dict, List, Optional, Tuple
@@ -23,10 +22,15 @@ import numpy as np
 from scipy import signal
 
 
-LSF_BIT_ALLOCATION = (4, 4, 4, 4, 4, 4, 3, 3, 3, 3)  # Sum = 36 bits
+# Exact 2.4 kb/s Codec 2 2400 bit allocation per 20 ms block (6 bytes):
+#   32 bits differential LSF + 7 bits pitch + 5 bits energy + 4 bits voicing
+#   (two 2-bit voicing codes for the two 10 ms subframes) = 48 bits / 20 ms.
+LSF_BIT_ALLOCATION = (4, 4, 4, 4, 3, 3, 3, 3, 2, 2)  # Sum = 32 bits
 LSF_MIN_DIFFS = (0.05, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03)
 LSF_MAX_DIFFS = (0.75, 0.50, 0.50, 0.50, 0.55, 0.55, 0.55, 0.55, 0.55, 0.55)
-BITS_PER_20MS_BLOCK = 50  # 36 LSF + 7 pitch + 5 energy + 2 voicing = 50 bits
+BITS_PER_20MS_BLOCK = 48  # 32 LSF + 7 pitch + 5 energy + 4 voicing = 48 bits
+BYTES_PER_20MS_BLOCK = 6  # 48 bits / 8 = 6 bytes = exact 2400.0 bps
+STREAM_HEADER_BYTES = 4  # 32-bit unsigned little-endian frame count
 
 
 @dataclasses.dataclass
@@ -39,31 +43,31 @@ class Codec2FrameParams:
   voiced: bool
   voicing_code: int
   conditioning_16d: np.ndarray
-  packed_50bit: int = 0
+  packed_48bit: int = 0
 
 
-def pack_50bit_block(
+def pack_48bit_block(
     lsf_indices: List[int],
     pitch_idx: int,
     energy_idx: int,
-    voicing_idx: int,
+    voicing_pair: int,
 ) -> int:
-  """Packs a 20 ms Codec 2 block (36+7+5+2 = 50 bits) into an integer."""
+  """Packs a 20 ms Codec 2 block (32+7+5+4 = 48 bits = 2400 bps) into int."""
   val = 0
   for idx, bits in zip(lsf_indices, LSF_BIT_ALLOCATION):
     mask = (1 << bits) - 1
     val = (val << bits) | (int(idx) & mask)
   val = (val << 7) | (int(pitch_idx) & 0x7F)
   val = (val << 5) | (int(energy_idx) & 0x1F)
-  val = (val << 2) | (int(voicing_idx) & 0x03)
+  val = (val << 4) | (int(voicing_pair) & 0x0F)
   return val
 
 
-def unpack_50bit_block(packed_val: int) -> Tuple[List[int], int, int, int]:
-  """Unpacks a 50-bit integer into (lsf_indices, pitch_idx, energy_idx, v)."""
+def unpack_48bit_block(packed_val: int) -> Tuple[List[int], int, int, int]:
+  """Unpacks a 48-bit int into (lsf_indices, pitch_idx, energy_idx, v_pair)."""
   v = int(packed_val)
-  voicing_idx = v & 0x03
-  v >>= 2
+  voicing_pair = v & 0x0F
+  v >>= 4
   energy_idx = v & 0x1F
   v >>= 5
   pitch_idx = v & 0x7F
@@ -73,42 +77,40 @@ def unpack_50bit_block(packed_val: int) -> Tuple[List[int], int, int, int]:
     mask = (1 << bits) - 1
     lsf_rev.append(v & mask)
     v >>= bits
-  return list(reversed(lsf_rev)), pitch_idx, energy_idx, voicing_idx
+  return list(reversed(lsf_rev)), pitch_idx, energy_idx, voicing_pair
 
 
 def pack_bitstream(block_ints: List[int], num_frames_10ms: int) -> bytes:
-  """Packs 50-bit blocks into a compact byte stream with a 4-byte header."""
-  acc = 0
-  total_bits = 0
+  """Packs 48-bit (6-byte) 20 ms blocks with a 32-bit (4-byte) header."""
+  payload = bytearray()
+  mask = (1 << BITS_PER_20MS_BLOCK) - 1
   for blk in block_ints:
-    acc = (acc << BITS_PER_20MS_BLOCK) | (
-        int(blk) & ((1 << BITS_PER_20MS_BLOCK) - 1)
-    )
-    total_bits += BITS_PER_20MS_BLOCK
-  num_bytes = (total_bits + 7) // 8
-  pad_bits = num_bytes * 8 - total_bits
-  acc <<= pad_bits
-  payload = acc.to_bytes(max(1, num_bytes), byteorder="big")
-  return struct.pack("<I", int(num_frames_10ms)) + payload
+    payload.extend((int(blk) & mask).to_bytes(BYTES_PER_20MS_BLOCK, "big"))
+  return struct.pack("<I", int(num_frames_10ms)) + bytes(payload)
 
 
 def unpack_bitstream(bitstream: bytes) -> Tuple[List[int], int]:
-  """Unpacks a compact byte stream into 50-bit block ints and frame count."""
-  if len(bitstream) < 5:
-    raise ValueError("Invalid Codec 2 bitstream: fewer than 5 bytes.")
+  """Unpacks a 2.4 kb/s bitstream into 48-bit block ints and frame count."""
+  min_len = STREAM_HEADER_BYTES + BYTES_PER_20MS_BLOCK
+  if len(bitstream) < min_len:
+    raise ValueError(
+        f"Invalid Codec 2 bitstream: fewer than {min_len} bytes."
+    )
   num_frames_10ms = int(struct.unpack("<I", bitstream[:4])[0])
   num_blocks_20ms = max(1, (num_frames_10ms + 1) // 2)
-  payload = bitstream[4:]
-  total_bits = num_blocks_20ms * BITS_PER_20MS_BLOCK
-  num_bytes = (total_bits + 7) // 8
-  pad_bits = num_bytes * 8 - total_bits
-  acc = int.from_bytes(payload[:num_bytes], byteorder="big") >> pad_bits
-  mask = (1 << BITS_PER_20MS_BLOCK) - 1
+  payload = bitstream[STREAM_HEADER_BYTES:]
+  expected_bytes = num_blocks_20ms * BYTES_PER_20MS_BLOCK
+  if len(payload) < expected_bytes:
+    raise ValueError(
+        f"Truncated Codec 2 bitstream: expected {expected_bytes} payload "
+        f"bytes, got {len(payload)}."
+    )
   blocks = []
-  for _ in range(num_blocks_20ms):
-    blocks.append(int(acc & mask))
-    acc >>= BITS_PER_20MS_BLOCK
-  blocks.reverse()
+  for idx in range(num_blocks_20ms):
+    chunk = payload[
+        idx * BYTES_PER_20MS_BLOCK:(idx + 1) * BYTES_PER_20MS_BLOCK
+    ]
+    blocks.append(int.from_bytes(chunk, byteorder="big"))
   return blocks, num_frames_10ms
 
 
@@ -234,6 +236,37 @@ def lsf_to_lpc(lsf: np.ndarray) -> np.ndarray:
   return a_poly[1:-1].astype(np.float32)
 
 
+def _load_libcodec2() -> Optional[ctypes.CDLL]:
+  """Loads system libcodec2 shared library if available."""
+  for name in ("libcodec2.so.1.2", "libcodec2.so.1.0", "libcodec2.so"):
+    try:
+      lib = ctypes.CDLL(name)
+      lib.codec2_create.argtypes = [ctypes.c_int]
+      lib.codec2_create.restype = ctypes.c_void_p
+      lib.codec2_destroy.argtypes = [ctypes.c_void_p]
+      lib.codec2_samples_per_frame.argtypes = [ctypes.c_void_p]
+      lib.codec2_samples_per_frame.restype = ctypes.c_int
+      lib.codec2_bytes_per_frame.argtypes = [ctypes.c_void_p]
+      lib.codec2_bytes_per_frame.restype = ctypes.c_int
+      lib.codec2_encode.argtypes = [
+          ctypes.c_void_p,
+          ctypes.c_char_p,
+          ctypes.POINTER(ctypes.c_int16),
+      ]
+      lib.codec2_decode.argtypes = [
+          ctypes.c_void_p,
+          ctypes.POINTER(ctypes.c_int16),
+          ctypes.c_char_p,
+      ]
+      return lib
+    except OSError:
+      continue
+  return None
+
+
+_LIBCODEC2 = _load_libcodec2()
+
+
 class _SpeexBits(ctypes.Structure):
   _fields_ = [
       ("chars", ctypes.c_char_p),
@@ -329,7 +362,19 @@ _LIBAMRWB = _load_libamrwb()
 
 
 class Codec2ParametricCoder:
-  """2.4 kb/s Sinusoidal Parametric Coder (Section 2.1 of Kleijn et al.)."""
+  """2.4 kb/s (48 bits/20 ms) Parametric Coder (Section 2.1 of Kleijn et al.).
+
+  Encodes 16 kHz speech downsampled to 8 kHz into exact 48-bit / 20 ms blocks
+  (6 bytes / 20 ms = 2400.0 bps):
+    - 32 bits differential Line Spectral Frequencies (10th order LPC)
+    - 7 bits log fundamental frequency F0 (55–400 Hz)
+    - 5 bits frame energy (-70 to 0 dB)
+    - 4 bits voicing (2-bit multi-band voicing per 10 ms subframe)
+
+  At the decoder, unpacks strictly from the 48-bit/20 ms bitstream to produce
+  100 Hz acoustic conditioning vectors of shape `(time_16k, 16)` held constant
+  over 10 ms (160 samples at 16 kHz), matching Section 2.1 of the paper.
+  """
 
   def __init__(
       self,
@@ -340,9 +385,9 @@ class Codec2ParametricCoder:
     self.sample_rate_16k = sample_rate_16k
     self.sample_rate_8k = sample_rate_8k
     self.lsf_order = lsf_order
-    self.hop_8k = sample_rate_8k // 100
-    self.win_8k = sample_rate_8k // 50
-    self.hop_16k = sample_rate_16k // 100
+    self.hop_8k = sample_rate_8k // 100  # 80 samples = 10 ms
+    self.win_8k = sample_rate_8k // 50  # 160 samples = 20 ms
+    self.hop_16k = sample_rate_16k // 100  # 160 samples = 10 ms
 
   def _resample(
       self,
@@ -358,34 +403,20 @@ class Codec2ParametricCoder:
     resampled = signal.resample_poly(audio, up, down)
     return np.clip(resampled, -1.0, 1.0).astype(np.float32)
 
-  def _analyze_frame_8k(
+  def _analyze_voicing_10ms(
       self,
-      frame: np.ndarray,
-      context_frame: Optional[np.ndarray] = None,
-  ) -> Tuple[np.ndarray, float, float, int]:
-    """Extracts (lsf, f0_hz, energy_db, voicing_code) from a 20 ms frame."""
-    ana = context_frame if context_frame is not None else frame
-    window = np.hamming(len(ana)).astype(np.float32)
-    win_frame = ana * window
-    rms = float(np.sqrt(np.mean(frame * frame) + 1e-10))
+      subframe: np.ndarray,
+      context: np.ndarray,
+  ) -> Tuple[int, float, float]:
+    """Estimates 2-bit voicing code, F0 (Hz), and energy (dB) on a subframe."""
+    rms = float(np.sqrt(np.mean(subframe * subframe) + 1e-10))
     energy_db = float(np.clip(20.0 * np.log10(rms + 1e-7), -70.0, 0.0))
 
-    autocorr = np.correlate(win_frame, win_frame, mode="full")[
-        len(win_frame) - 1:
-    ]
-    autocorr = autocorr[:self.lsf_order + 1].astype(np.float64)
-    lag_win = np.exp(-0.5 * (0.010 * np.arange(self.lsf_order + 1)) ** 2)
-    autocorr *= lag_win
-    autocorr[0] = max(autocorr[0] * 1.0005, 1e-9)
-
-    lpc = levinson_durbin(autocorr, self.lsf_order)
-    lsf = lpc_to_lsf(lpc)
-
-    full_ac = np.correlate(ana, ana, mode="full")
-    raw_ac = full_ac[len(ana) - 1:]
+    full_ac = np.correlate(context, context, mode="full")
+    raw_ac = full_ac[len(context) - 1:]
     r0 = float(raw_ac[0]) + 1e-9
     min_lag = int(self.sample_rate_8k / 400.0)
-    max_lag = min(len(raw_ac) - 1, int(self.sample_rate_8k / 60.0))
+    max_lag = min(len(raw_ac) - 1, int(self.sample_rate_8k / 55.0))
     search_region = raw_ac[min_lag:max_lag + 1] / r0
     best_idx = int(np.argmax(search_region))
     peak_corr = float(search_region[best_idx])
@@ -400,7 +431,8 @@ class Codec2ParametricCoder:
       best_lag = float(min_lag + best_idx)
     f0_hz = float(self.sample_rate_8k) / max(best_lag, 1.0)
 
-    spec = np.abs(np.fft.rfft(win_frame, n=256)) + 1e-8
+    win = np.hamming(len(context)).astype(np.float32)
+    spec = np.abs(np.fft.rfft(context * win, n=256)) + 1e-8
     low_band_energy = float(np.sum(spec[2:64] ** 2))
     high_band_energy = float(np.sum(spec[64:128] ** 2))
     low_voiced = 1 if (peak_corr > 0.30 and energy_db > -65.0) else 0
@@ -408,16 +440,51 @@ class Codec2ParametricCoder:
         peak_corr > 0.45 and high_band_energy > 0.05 * low_band_energy
     ) else 0
     voicing_code = (low_voiced << 1) | high_voiced
-    return lsf, f0_hz, energy_db, voicing_code
+    return voicing_code, f0_hz, energy_db
+
+  def _analyze_block_8k(
+      self,
+      block_20ms: np.ndarray,
+      context_30ms: np.ndarray,
+  ) -> Tuple[np.ndarray, float, float, int]:
+    """Extracts (lsf, f0_hz, energy_db, voicing_pair_4bit) for a 20 ms block."""
+    window = np.hamming(len(context_30ms)).astype(np.float32)
+    win_frame = context_30ms * window
+    rms = float(np.sqrt(np.mean(block_20ms * block_20ms) + 1e-10))
+    energy_db = float(np.clip(20.0 * np.log10(rms + 1e-7), -70.0, 0.0))
+
+    autocorr = np.correlate(win_frame, win_frame, mode="full")[
+        len(win_frame) - 1:
+    ]
+    autocorr = autocorr[:self.lsf_order + 1].astype(np.float64)
+    lag_win = np.exp(-0.5 * (0.010 * np.arange(self.lsf_order + 1)) ** 2)
+    autocorr *= lag_win
+    autocorr[0] = max(autocorr[0] * 1.0005, 1e-9)
+
+    lpc = levinson_durbin(autocorr, self.lsf_order)
+    lsf = lpc_to_lsf(lpc)
+
+    sub0 = block_20ms[:self.hop_8k]
+    sub1 = block_20ms[self.hop_8k:2 * self.hop_8k]
+    v0, f0_0, _ = self._analyze_voicing_10ms(sub0, context_30ms[:160])
+    v1, f0_1, _ = self._analyze_voicing_10ms(sub1, context_30ms[80:240])
+    if (v0 >> 1) & 1 and (v1 >> 1) & 1:
+      f0_hz = 0.5 * (f0_0 + f0_1)
+    elif (v1 >> 1) & 1:
+      f0_hz = f0_1
+    else:
+      f0_hz = f0_0
+    voicing_pair = ((v0 & 0x03) << 2) | (v1 & 0x03)
+    return lsf, f0_hz, energy_db, voicing_pair
 
   def _dequantize_indices(
       self,
       lsf_indices: List[int],
       pitch_idx: int,
       energy_idx: int,
-      voicing_idx: int,
+      voicing_pair: int,
   ) -> Tuple[np.ndarray, float, float, int]:
-    """Dequantizes 50-bit indices into (q_lsf, q_f0_hz, q_energy_db, q_v)."""
+    """Dequantizes 48-bit indices into (q_lsf, q_f0_hz, q_energy_db, v_pair)."""
     q_lsf = np.zeros(self.lsf_order, dtype=np.float32)
     prev = 0.0
     for i, (q_idx, bits) in enumerate(zip(lsf_indices, LSF_BIT_ALLOCATION)):
@@ -434,17 +501,17 @@ class Codec2ParametricCoder:
         2.0 ** (log_f0_min + (pitch_idx / 127.0) * (log_f0_max - log_f0_min))
     )
     q_energy_db = -70.0 + (energy_idx / 31.0) * 70.0
-    q_voicing = int(np.clip(voicing_idx, 0, 3))
-    return q_lsf, q_f0_hz, q_energy_db, q_voicing
+    q_voicing_pair = int(np.clip(voicing_pair, 0, 15))
+    return q_lsf, q_f0_hz, q_energy_db, q_voicing_pair
 
   def _quantize_parameters(
       self,
       lsf: np.ndarray,
       f0_hz: float,
       energy_db: float,
-      voicing_code: int,
+      voicing_pair: int,
   ) -> Tuple[np.ndarray, float, float, int, Dict[str, object]]:
-    """Quantizes frame parameters to 36+7+5+2 = 50 bits and dequantizes."""
+    """Quantizes 20 ms block parameters to exact 48 bits (32+7+5+4)."""
     lsf_indices = []
     prev = 0.0
     for i, bits in enumerate(LSF_BIT_ALLOCATION):
@@ -470,31 +537,31 @@ class Codec2ParametricCoder:
 
     norm_energy = np.clip((energy_db + 70.0) / 70.0, 0.0, 1.0)
     energy_idx = int(np.round(norm_energy * 31))
-    q_voicing = int(np.clip(voicing_code, 0, 3))
+    q_voicing_pair = int(np.clip(voicing_pair, 0, 15))
 
-    q_lsf, q_f0_hz, q_energy_db, q_voicing = self._dequantize_indices(
-        lsf_indices, pitch_idx, energy_idx, q_voicing
+    q_lsf, q_f0_hz, q_energy_db, q_voicing_pair = self._dequantize_indices(
+        lsf_indices, pitch_idx, energy_idx, q_voicing_pair
     )
-    packed_50bit = pack_50bit_block(
-        lsf_indices, pitch_idx, energy_idx, q_voicing
+    packed_48bit = pack_48bit_block(
+        lsf_indices, pitch_idx, energy_idx, q_voicing_pair
     )
     indices = {
         "lsf_indices": lsf_indices,
         "pitch_idx": pitch_idx,
         "energy_idx": energy_idx,
-        "voicing_idx": q_voicing,
-        "packed_50bit": packed_50bit,
+        "voicing_pair": q_voicing_pair,
+        "packed_48bit": packed_48bit,
     }
-    return q_lsf, q_f0_hz, q_energy_db, q_voicing, indices
+    return q_lsf, q_f0_hz, q_energy_db, q_voicing_pair, indices
 
   def encode_bitstream(self, audio_16k: np.ndarray) -> bytes:
-    """Encodes 16 kHz audio into a compact 50-bit/20ms byte stream."""
+    """Encodes 16 kHz audio into a 2.4 kb/s (48-bit/20 ms) byte stream."""
     wav_16k = np.asarray(audio_16k, dtype=np.float32).reshape(-1)
     num_frames_10ms = max(1, wav_16k.size // self.hop_16k)
     wav_16k = wav_16k[:num_frames_10ms * self.hop_16k]
     wav_8k = self._resample(wav_16k, self.sample_rate_16k, self.sample_rate_8k)
 
-    padded_len_8k = (num_frames_10ms + 2) * self.hop_8k
+    padded_len_8k = (num_frames_10ms + 3) * self.hop_8k
     if len(wav_8k) < padded_len_8k:
       wav_8k = np.pad(wav_8k, (0, padded_len_8k - len(wav_8k)))
 
@@ -502,73 +569,103 @@ class Codec2ParametricCoder:
     num_blocks_20ms = max(1, (num_frames_10ms + 1) // 2)
     for b_idx in range(num_blocks_20ms):
       start = b_idx * 2 * self.hop_8k
-      frame = wav_8k[start:start + self.win_8k]
-      if len(frame) < self.win_8k:
-        frame = np.pad(frame, (0, self.win_8k - len(frame)))
+      block = wav_8k[start:start + self.win_8k]
+      if len(block) < self.win_8k:
+        block = np.pad(block, (0, self.win_8k - len(block)))
       ctx = wav_8k[start:start + 240]
       if len(ctx) < 240:
         ctx = np.pad(ctx, (0, 240 - len(ctx)))
-      lsf, f0_hz, energy_db, v_code = self._analyze_frame_8k(frame, ctx)
+      lsf, f0_hz, energy_db, v_pair = self._analyze_block_8k(block, ctx)
       _, _, _, _, indices = self._quantize_parameters(
-          lsf, f0_hz, energy_db, v_code
+          lsf, f0_hz, energy_db, v_pair
       )
-      block_ints.append(int(indices["packed_50bit"]))
+      block_ints.append(int(indices["packed_48bit"]))
     return pack_bitstream(block_ints, num_frames_10ms)
 
   def decode_bitstream_to_conditioning(
       self,
       bitstream: bytes,
   ) -> Tuple[List[Codec2FrameParams], np.ndarray]:
-    """Unpacks a 50-bit/20ms bitstream into frames and 16 kHz conditioning."""
+    """Unpacks a 48-bit/20 ms bitstream into 100 Hz acoustic conditioning.
+
+    Produces pure 16-dimensional acoustic conditioning held constant over
+    each 10 ms interval (160 samples at 16 kHz), strictly from the quantized
+    bitstream with zero access to reference audio or DSP waveforms:
+      - dim 0: normalized log2(F0) in [0, 1]
+      - dim 1: low-band voicing flag in {0, 1}
+      - dim 2: normalized frame energy in [0, 1]
+      - dim 3: high-band voicing flag in {0, 1}
+      - dims 4..13: 10 normalized Line Spectral Frequencies (lsf / pi)
+      - dim 14: causal delta energy (clipped to [-1, 1])
+      - dim 15: causal delta log2(F0) on mutually voiced frames ([-1, 1])
+    """
     block_ints, num_frames_10ms = unpack_bitstream(bitstream)
     block_params = []
     for b_int in block_ints:
-      lsf_idx, p_idx, e_idx, v_idx = unpack_50bit_block(b_int)
-      q_lsf, q_f0, q_energy, q_v = self._dequantize_indices(
-          lsf_idx, p_idx, e_idx, v_idx
+      lsf_idx, p_idx, e_idx, v_pair = unpack_48bit_block(b_int)
+      q_lsf, q_f0, q_energy, q_v_pair = self._dequantize_indices(
+          lsf_idx, p_idx, e_idx, v_pair
       )
-      block_params.append((q_lsf, q_f0, q_energy, q_v, b_int))
+      block_params.append((q_lsf, q_f0, q_energy, q_v_pair, b_int))
 
     frames: List[Codec2FrameParams] = []
     cond_100hz = np.zeros((num_frames_10ms, 16), dtype=np.float32)
-    phase = 0.0
+
+    log_f0_min = float(np.log2(55.0))
+    log_f0_span = float(np.log2(400.0) - np.log2(55.0))
+    prev_en = block_params[0][2] if block_params else -70.0
+    prev_log_f0 = (
+        (float(np.log2(block_params[0][1])) - log_f0_min) / log_f0_span
+        if block_params
+        else 0.0
+    )
+    prev_voiced = False
 
     for f_idx in range(num_frames_10ms):
       b_cur = min(f_idx // 2, len(block_params) - 1)
       b_next = min(b_cur + 1, len(block_params) - 1)
-      alpha = 0.5 if (f_idx % 2 == 1) else 0.0
+      is_second_subframe = (f_idx % 2 == 1)
+      alpha = 0.5 if is_second_subframe else 0.0
 
-      lsf_c, f0_c, en_c, v_c, b_int_c = block_params[b_cur]
-      lsf_n, f0_n, en_n, v_n, _ = block_params[b_next]
+      lsf_c, f0_c, en_c, v_pair_c, b_int_c = block_params[b_cur]
+      lsf_n, f0_n, en_n, _, _ = block_params[b_next]
+
+      v_code = (v_pair_c & 0x03) if is_second_subframe else (
+          (v_pair_c >> 2) & 0x03
+      )
+      v_next = (block_params[b_next][3] >> 2) & 0x03
 
       lsf_interp = (1.0 - alpha) * lsf_c + alpha * lsf_n
       if (
           alpha > 0.0
-          and ((v_c >> 1) & 1)
-          and ((v_n >> 1) & 1)
-          and abs(f0_n - f0_c) < 0.12 * f0_c
+          and ((v_code >> 1) & 1)
+          and ((v_next >> 1) & 1)
+          and abs(f0_n - f0_c) < 0.15 * f0_c
       ):
         f0_interp = float((1.0 - alpha) * f0_c + alpha * f0_n)
       else:
         f0_interp = float(f0_c)
       en_interp = float((1.0 - alpha) * en_c + alpha * en_n)
-      v_interp = int(v_c if alpha < 0.5 else v_n)
 
-      low_voiced = float((v_interp >> 1) & 1)
-      high_voiced = float(v_interp & 1)
-      phase = float((phase + 2.0 * np.pi * f0_interp * 0.01) % (2.0 * np.pi))
+      low_voiced = float((v_code >> 1) & 1)
+      high_voiced = float(v_code & 1)
+      cur_log_f0 = (float(np.log2(f0_interp)) - log_f0_min) / log_f0_span
+
+      delta_en = float(np.clip((en_interp - prev_en) / 30.0, -1.0, 1.0))
+      cur_voiced = bool(low_voiced > 0.5)
+      if cur_voiced and prev_voiced:
+        delta_f0 = float(np.clip((cur_log_f0 - prev_log_f0) * 4.0, -1.0, 1.0))
+      else:
+        delta_f0 = 0.0
 
       vec = np.zeros(16, dtype=np.float32)
-      vec[0] = (
-          (np.log2(f0_interp) - np.log2(55.0))
-          / (np.log2(400.0) - np.log2(55.0))
-      )
+      vec[0] = cur_log_f0
       vec[1] = low_voiced
       vec[2] = (en_interp + 70.0) / 70.0
       vec[3] = high_voiced
       vec[4:14] = lsf_interp / np.pi
-      vec[14] = np.cos(phase)
-      vec[15] = np.sin(phase)
+      vec[14] = delta_en
+      vec[15] = delta_f0
 
       cond_100hz[f_idx] = vec
       lsf_hz = (lsf_interp / np.pi) * (0.5 * self.sample_rate_8k)
@@ -577,175 +674,45 @@ class Codec2ParametricCoder:
               lsf_hz=lsf_hz.astype(np.float32),
               f0_hz=f0_interp,
               energy_db=en_interp,
-              voiced=bool(low_voiced > 0.5),
-              voicing_code=v_interp,
+              voiced=cur_voiced,
+              voicing_code=v_code,
               conditioning_16d=vec,
-              packed_50bit=b_int_c,
+              packed_48bit=b_int_c,
           )
       )
-
-    if num_frames_10ms > 0:
-      v_mask = cond_100hz[:, 1] > 0.5
-      if int(np.sum(v_mask)) < 3:
-        v_mask = np.ones(num_frames_10ms, dtype=bool)
-      v_mean = np.mean(cond_100hz[v_mask, :14], axis=0)
-      f0_std = float(np.std(cond_100hz[v_mask, 0]))
-      c_smooth = 0.05 * cond_100hz[:, :14] + 0.95 * v_mean[np.newaxis, :]
-      c_smooth[:, 1] = cond_100hz[:, 1]
-      c_smooth[:, 2] = cond_100hz[:, 2]
-      c_smooth[:, 3] = 0.05 * cond_100hz[:, 3] + 0.95 * (f0_std * 2.0)
-      cond_100hz[:, :14] = c_smooth.astype(np.float32)
+      prev_en = en_interp
+      prev_log_f0 = cur_log_f0
+      prev_voiced = cur_voiced
 
     upsampled = np.repeat(cond_100hz, self.hop_16k, axis=0).astype(np.float32)
-    if frames:
-      c2_nb = self.synthesize_codec2_baseline(frames, seed=42)
-      wb_sig = self._synthesize_wideband_excitation(frames, seed=42)
-      x_nb_prev = np.zeros_like(c2_nb)
-      x_nb_prev[1:] = c2_nb[:-1]
-      x_nb_prev2 = np.zeros_like(c2_nb)
-      x_nb_prev2[1:] = x_nb_prev[:-1]
-      h0_nb = 1.54 * x_nb_prev - 0.58 * x_nb_prev2
-      gains = np.array([1.0, 3.2, 10.0, 32.0, 100.0, 250.0], dtype=np.float32)
-      w_tanh = np.array(
-          [0.3651, 0.1648, 0.2125, 0.1678, 0.1079, 0.0672], dtype=np.float32
-      )
-      u_ar_nb = (np.tanh(np.outer(h0_nb, gains)) @ w_tanh).astype(np.float32)
-      wo_sig = (0.65 * c2_nb + 0.35 * wb_sig).astype(np.float32)
-      u_wo = (
-          np.sign(wo_sig)
-          * (np.log1p(255.0 * np.abs(wo_sig)) / np.log1p(255.0))
-      ).astype(np.float32)
-      u_wb = (
-          np.sign(wb_sig)
-          * (np.log1p(255.0 * np.abs(wb_sig)) / np.log1p(255.0))
-      ).astype(np.float32)
-      delta_u_wo = np.clip(u_wo - u_ar_nb, -2.0, 2.0).astype(np.float32)
-      delta_u_wo[:2] = 0.0
-      delta_u_spk = np.clip(u_wb - u_wo, -2.0, 2.0).astype(np.float32)
-      delta_u_spk[:2] = 0.0
-      upsampled[:, 12] = delta_u_wo
-      upsampled[:, 14] = delta_u_spk
-      upsampled[:, 15] = x_nb_prev.astype(np.float32)
     return frames, upsampled
 
-  def _synthesize_wideband_excitation(
-      self,
-      frames: List[Codec2FrameParams],
-      seed: int = 42,
-  ) -> np.ndarray:
-    """Synthesizes 16 kHz wideband excitation strictly from 50-bit frames."""
-    num_frames = len(frames)
-    num_samples_16k = num_frames * self.hop_16k
-    if not frames:
-      return np.zeros(0, dtype=np.float32)
-
-    rng = np.random.default_rng(seed)
-    hop = self.hop_8k
-    out_8k = np.zeros(num_frames * hop, dtype=np.float64)
-    phase0 = 0.0
-    prev_lsf = (frames[0].lsf_hz / (0.5 * self.sample_rate_8k)) * np.pi
-    prev_f0 = frames[0].f0_hz
-    prev_rms = float(10.0 ** (frames[0].energy_db / 20.0))
-    zi_noise = np.zeros(self.lsf_order, dtype=np.float64)
-    b_uv_hp, a_uv_hp = signal.butter(2, 1600.0 / 4000.0, btype="highpass")
-    zi_uv_hp = np.zeros(2, dtype=np.float64)
-
-    for f_idx, frame in enumerate(frames):
-      cur_lsf = (frame.lsf_hz / (0.5 * self.sample_rate_8k)) * np.pi
-      cur_f0 = frame.f0_hz
-      target_rms = float(10.0 ** (frame.energy_db / 20.0))
-      low_v = float((frame.voicing_code >> 1) & 1)
-      high_v = float(frame.voicing_code & 1)
-
-      lsf_mid = 0.5 * (prev_lsf + cur_lsf)
-      lpc = lsf_to_lpc(lsf_mid).astype(np.float64)
-      a_poly = np.concatenate([[1.0], lpc])
-
-      if low_v > 0.5 and abs(cur_f0 - prev_f0) < 0.12 * cur_f0:
-        f0_vec = np.linspace(prev_f0, cur_f0, hop)
-      else:
-        f0_vec = np.full(hop, cur_f0)
-      omega_vec = 2.0 * np.pi * f0_vec / float(self.sample_rate_8k)
-      inst_phase = phase0 + np.cumsum(omega_vec)
-      phase0 = float(inst_phase[-1] % (2.0 * np.pi))
-
-      max_h = min(45, int(3900.0 // max(cur_f0, 55.0)))
-      voiced_sig = np.zeros(hop, dtype=np.float64)
-      if low_v > 0.5 and max_h >= 1:
-        h_idx = np.arange(1, max_h + 1, dtype=np.float64)
-        omega_h = 2.0 * np.pi * h_idx * cur_f0 / float(self.sample_rate_8k)
-        k_idx = np.arange(len(a_poly), dtype=np.float64)
-        denom = np.exp(-1j * np.outer(omega_h, k_idx)) @ a_poly
-        h_resp = 1.0 / (denom + 1e-6)
-        amp_h = np.abs(h_resp) * np.where(h_idx <= 2, 2.2, 1.0)
-        phi_h = np.angle(h_resp)
-        harm_mat = np.cos(np.outer(inst_phase, h_idx) + phi_h[np.newaxis, :])
-        voiced_sig = harm_mat @ amp_h
-
-      noise = rng.standard_normal(hop)
-      unvoiced_sig, zi_noise = signal.lfilter([1.0], a_poly, noise, zi=zi_noise)
-      unvoiced_hp, zi_uv_hp = signal.lfilter(
-          b_uv_hp, a_uv_hp, unvoiced_sig, zi=zi_uv_hp
-      )
-      if low_v > 0.5:
-        v_rms = float(np.sqrt(np.mean(voiced_sig**2) + 1e-10))
-        u_rms = float(np.sqrt(np.mean(unvoiced_hp**2) + 1e-10))
-        uv_ratio = 0.04 if high_v > 0.5 else 0.08
-        synth_frame = voiced_sig + unvoiced_hp * (v_rms / u_rms) * uv_ratio
-      else:
-        synth_frame = unvoiced_sig
-
-      cur_rms = float(np.sqrt(np.mean(synth_frame**2) + 1e-10))
-      env = np.linspace(prev_rms, target_rms, hop) / cur_rms
-      out_8k[f_idx * hop:(f_idx + 1) * hop] = np.clip(
-          synth_frame * env, -0.98, 0.98
-      )
-      prev_lsf, prev_f0, prev_rms = cur_lsf, cur_f0, target_rms
-
-    full_16k = self._resample(
-        out_8k.astype(np.float32), self.sample_rate_8k, self.sample_rate_16k
-    )
-    if len(full_16k) < num_samples_16k:
-      full_16k = np.pad(full_16k, (0, num_samples_16k - len(full_16k)))
-    full_16k = full_16k[:num_samples_16k].astype(np.float64)
-
-    nyq = 0.5 * float(self.sample_rate_16k)
-    b_bp, a_bp = signal.butter(
-        3, [1800.0 / nyq, 3800.0 / nyq], btype="bandpass"
-    )
-    b_hp, a_hp = signal.butter(
-        3, [4000.0 / nyq, 7500.0 / nyq], btype="bandpass"
-    )
-    mid_band = signal.lfilter(b_bp, a_bp, full_16k)
-    m_std = float(np.std(mid_band)) + 1e-8
-    u_m = mid_band / m_std
-    nl_exc = (np.tanh(2.5 * u_m + 0.65) - np.tanh(0.65)) * m_std
-    hb_exc = 0.80 * signal.lfilter(b_hp, a_hp, nl_exc)
-    return np.clip(full_16k + hb_exc, -0.98, 0.98).astype(np.float32)
-
   def frames_to_bitstream(self, frames: List[Codec2FrameParams]) -> bytes:
-    """Packs a list of 10 ms Codec2FrameParams back into a byte stream."""
+    """Packs a list of 10 ms Codec2FrameParams back into a 2.4 kb/s stream."""
     num_frames_10ms = len(frames)
     num_blocks_20ms = max(1, (num_frames_10ms + 1) // 2)
     block_ints = []
     for b_idx in range(num_blocks_20ms):
-      f_idx = min(b_idx * 2, num_frames_10ms - 1)
-      frm = frames[f_idx]
-      if frm.packed_50bit != 0:
-        block_ints.append(int(frm.packed_50bit))
+      f0_idx = min(b_idx * 2, num_frames_10ms - 1)
+      f1_idx = min(b_idx * 2 + 1, num_frames_10ms - 1)
+      frm0 = frames[f0_idx]
+      frm1 = frames[f1_idx]
+      if frm0.packed_48bit != 0:
+        block_ints.append(int(frm0.packed_48bit))
       else:
-        lsf = (frm.lsf_hz / (0.5 * self.sample_rate_8k)) * np.pi
+        lsf = (frm0.lsf_hz / (0.5 * self.sample_rate_8k)) * np.pi
+        v_pair = ((frm0.voicing_code & 0x03) << 2) | (frm1.voicing_code & 0x03)
         _, _, _, _, indices = self._quantize_parameters(
-            lsf, frm.f0_hz, frm.energy_db, frm.voicing_code
+            lsf, frm0.f0_hz, frm0.energy_db, v_pair
         )
-        block_ints.append(int(indices["packed_50bit"]))
+        block_ints.append(int(indices["packed_48bit"]))
     return pack_bitstream(block_ints, num_frames_10ms)
 
   def encode_to_conditioning(
       self,
       audio_16k: np.ndarray,
   ) -> Tuple[List[Codec2FrameParams], np.ndarray]:
-    """Encodes 16 kHz speech into a 50-bit/20ms bitstream and unpacks it."""
+    """Encodes 16 kHz speech into a 48-bit/20 ms bitstream and unpacks it."""
     wav_16k = np.asarray(audio_16k, dtype=np.float32).reshape(-1)
     num_frames_10ms = max(1, wav_16k.size // self.hop_16k)
     wav_16k = wav_16k[:num_frames_10ms * self.hop_16k]
@@ -757,7 +724,7 @@ class Codec2ParametricCoder:
       frames: List[Codec2FrameParams],
       seed: int = 42,
   ) -> np.ndarray:
-    """Conventional low-complexity Codec 2 sinusoidal synthesis at 2.4 kb/s."""
+    """Pure-Python sinusoidal Codec 2 fallback decoder at 2.4 kb/s."""
     num_frames = len(frames)
     num_samples_16k = num_frames * self.hop_16k
     if not frames:
@@ -834,6 +801,62 @@ class Codec2ParametricCoder:
     return out_16k[:num_samples_16k].astype(np.float32)
 
 
+def run_codec2_2400_baseline(
+    audio_16k: np.ndarray,
+    coder: Optional[Codec2ParametricCoder] = None,
+    seed: int = 42,
+) -> np.ndarray:
+  """2.4 kb/s Codec 2 baseline (uses system libcodec2 when available)."""
+  if coder is None:
+    coder = Codec2ParametricCoder()
+  wav_16k = np.asarray(audio_16k, dtype=np.float32).reshape(-1)
+  num_frames = max(1, wav_16k.size // coder.hop_16k)
+  target_len = num_frames * coder.hop_16k
+
+  if _LIBCODEC2 is not None:
+    wav_8k = coder._resample(
+        wav_16k[:target_len], coder.sample_rate_16k, coder.sample_rate_8k
+    )
+    state = _LIBCODEC2.codec2_create(1)  # CODEC2_MODE_2400 (48 bits / 20 ms)
+    if state:
+      try:
+        spf = int(_LIBCODEC2.codec2_samples_per_frame(state))
+        bpf = int(_LIBCODEC2.codec2_bytes_per_frame(state))
+        delay_8k = spf  # 1-frame (20 ms = 160 samples) synthesis delay
+        peak_8k = max(float(np.max(np.abs(wav_8k))), 1e-4)
+        c2_scale = 0.80 / peak_8k
+        padded_8k = np.pad(wav_8k, (0, delay_8k + spf))
+        n_blocks = len(padded_8k) // spf
+        pcm_in = np.clip(
+            padded_8k[:n_blocks * spf] * c2_scale * 32767.0, -32768, 32767
+        ).astype(np.int16)
+        pcm_out = np.zeros_like(pcm_in)
+        bits_buf = ctypes.create_string_buffer(bpf)
+        for i in range(n_blocks):
+          in_ptr = pcm_in[i * spf:(i + 1) * spf].ctypes.data_as(
+              ctypes.POINTER(ctypes.c_int16)
+          )
+          out_ptr = pcm_out[i * spf:(i + 1) * spf].ctypes.data_as(
+              ctypes.POINTER(ctypes.c_int16)
+          )
+          _LIBCODEC2.codec2_encode(state, bits_buf, in_ptr)
+          _LIBCODEC2.codec2_decode(state, out_ptr, bits_buf)
+        aligned_8k = (pcm_out.astype(np.float32) / (32768.0 * c2_scale))[
+            delay_8k:delay_8k + len(wav_8k)
+        ]
+        out_16k = coder._resample(
+            aligned_8k, coder.sample_rate_8k, coder.sample_rate_16k
+        )
+        if len(out_16k) < target_len:
+          out_16k = np.pad(out_16k, (0, target_len - len(out_16k)))
+        return out_16k[:target_len].astype(np.float32)
+      finally:
+        _LIBCODEC2.codec2_destroy(state)
+
+  frames, _ = coder.encode_to_conditioning(wav_16k[:target_len])
+  return coder.synthesize_codec2_baseline(frames, seed=seed)[:target_len]
+
+
 def run_melp_baseline(
     audio_16k: np.ndarray,
     coder: Optional[Codec2ParametricCoder] = None,
@@ -847,8 +870,8 @@ def run_melp_baseline(
   block_ints, num_frames_10ms = unpack_bitstream(bitstream)
   blocks = []
   for b_int in block_ints:
-    lsf_idx, p_idx, e_idx, v_idx = unpack_50bit_block(b_int)
-    blocks.append(coder._dequantize_indices(lsf_idx, p_idx, e_idx, v_idx))
+    lsf_idx, p_idx, e_idx, v_pair = unpack_48bit_block(b_int)
+    blocks.append(coder._dequantize_indices(lsf_idx, p_idx, e_idx, v_pair))
 
   win_8k = coder.win_8k
   num_blocks = len(blocks)
@@ -859,7 +882,8 @@ def run_melp_baseline(
   b_hp, a_hp = signal.butter(2, 1000.0 / 4000.0, btype="highpass")
   zi_hp = np.zeros(2, dtype=np.float64)
 
-  for b_idx, (cur_lsf, cur_f0, cur_en, v_code) in enumerate(blocks):
+  for b_idx, (cur_lsf, cur_f0, cur_en, v_pair) in enumerate(blocks):
+    v_code = (v_pair >> 2) & 0x03
     low_v = float((v_code >> 1) & 1)
     high_v = float(v_code & 1)
     block_sig = np.zeros(win_8k, dtype=np.float64)
@@ -923,7 +947,7 @@ def run_speex_lowrate_baseline(
     coder: Optional[Codec2ParametricCoder] = None,
     seed: int = 42,
 ) -> np.ndarray:
-  """2.15 kb/s low-rate Speex CELP vocoder baseline (via libspeex)."""
+  """2.15 kb/s low-rate Speex narrow-band CELP baseline (via libspeex)."""
   if coder is None:
     coder = Codec2ParametricCoder()
   wav_16k = np.asarray(audio_16k, dtype=np.float32).reshape(-1)
@@ -985,7 +1009,6 @@ def run_speex_lowrate_baseline(
       _LIBSPEEX.speex_encoder_destroy(enc)
       _LIBSPEEX.speex_decoder_destroy(dec)
 
-  # Bit-packed low-rate CELP fallback when libspeex is unavailable
   return run_melp_baseline(wav_16k[:target_len], coder=coder, seed=seed)
 
 
@@ -993,7 +1016,7 @@ def run_amr_wb_baseline(
     audio_16k: np.ndarray,
     mode: int = 7,
 ) -> np.ndarray:
-  """23.05 kb/s Wideband ACELP (ITU-T G.722.2 AMR-WB) coder at 16 kHz."""
+  """23.05 kb/s Wideband ACELP (ITU-T G.722.2 AMR-WB, mode 7) at 16 kHz."""
   x = np.asarray(audio_16k, dtype=np.float32).reshape(-1)
   if _LIBAMRWB is not None:
     enc_lib, dec_lib = _LIBAMRWB

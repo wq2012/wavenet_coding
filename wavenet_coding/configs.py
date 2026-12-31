@@ -31,7 +31,7 @@ class WaveNetCoderConfig:
   codec2_bitrate_bps: int = 2400
   quantization_channels: int = 256
   mu: int = 255
-  num_blocks: int = 2
+  num_blocks: int = 3
   layers_per_block: int = 10
   residual_channels: int = 64
   dilation_channels: int = 64
@@ -41,7 +41,7 @@ class WaveNetCoderConfig:
   cond_dim: int = 16
   cond_conv_channels: int = 64
   cond_conv_kernel_size: int = 3
-  voiced_loss_weight: float = 2.0
+  voiced_loss_weight: float = 1.0
   learning_rate: float = 1e-3
   speaker_overlapping: bool = False
   temperature: float = 0.85
@@ -95,7 +95,7 @@ class SpeakerVerifierConfig:
   normalize_l2: bool = True
   ge2e_init_w: float = 10.0
   ge2e_init_b: float = -5.0
-  learning_rate: float = 5e-3
+  learning_rate: float = 1e-3
   seed: int = 42
 
   def to_dict(self) -> Dict[str, Any]:
@@ -123,7 +123,7 @@ def icassp2018_parametric_config(
       model_name=name,
       mode="parametric",
       sample_rate=16000,
-      num_blocks=2,
+      num_blocks=3,
       layers_per_block=10,
       residual_channels=64,
       dilation_channels=64,
@@ -133,7 +133,7 @@ def icassp2018_parametric_config(
       cond_dim=16,
       cond_conv_channels=64,
       cond_conv_kernel_size=3,
-      voiced_loss_weight=2.0,
+      voiced_loss_weight=1.0,
       speaker_overlapping=speaker_overlapping,
   )
 
@@ -144,7 +144,7 @@ def icassp2018_waveform_config() -> WaveNetCoderConfig:
       model_name="wavenet_waveform_coder",
       mode="waveform",
       sample_rate=16000,
-      num_blocks=2,
+      num_blocks=3,
       layers_per_block=10,
       residual_channels=64,
       dilation_channels=64,

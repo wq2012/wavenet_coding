@@ -19,8 +19,8 @@ Exports trained WaveNet speech coders and GE2E speaker verification models to:
   2. TensorFlow SavedModel (`saved_model/`)
   3. TFLite FP32 (`model_fp32.tflite`) and INT8 dynamic-range quantized
      (`model_int8.tflite`), verified with `tf.lite.Interpreter`
-  4. GGUF v3 (`model_f16.gguf` and 4-bit `model_q4_k_m.gguf` super-block
-     quantization)
+  4. GGUF v3 (`model_f16.gguf` and spec-compliant `ggml` 4-bit `Q4_K_M`
+     super-block quantization `model_q4_k_m.gguf`)
 """
 
 import json
@@ -40,7 +40,7 @@ GGUF_TYPE_STRING = 8
 GGUF_TYPE_UINT32 = 4
 GGML_TYPE_F32 = 0
 GGML_TYPE_F16 = 1
-GGML_TYPE_Q4_K = 12  # Q4_K_M 256-element super-blocks (144 bytes/block)
+GGML_TYPE_Q4_K = 12  # Official ggml block_q4_K: 256 elements = 144 bytes
 
 
 def save_safetensors(
@@ -48,16 +48,7 @@ def save_safetensors(
     output_path: str,
     metadata: Optional[Dict[str, str]] = None,
 ) -> str:
-  """Exports model weights to a `.safetensors` file.
-
-  Args:
-    model: Trained `tf.keras.Model`.
-    output_path: Destination `.safetensors` path.
-    metadata: Optional string metadata dictionary embedded in the header.
-
-  Returns:
-    The written `output_path`.
-  """
+  """Exports model weights to a `.safetensors` file."""
   os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
   weights = model_lib.extract_model_weights_dict(model)
   st_numpy.save_file(weights, output_path, metadata=metadata)
@@ -68,15 +59,7 @@ def load_safetensors_into_model(
     model: tf.keras.Model,
     safetensors_path: str,
 ) -> Dict[str, np.ndarray]:
-  """Loads weights from a `.safetensors` file into a `tf.keras.Model`.
-
-  Args:
-    model: Target `tf.keras.Model`.
-    safetensors_path: Path to `.safetensors` file.
-
-  Returns:
-    Dictionary of loaded NumPy arrays.
-  """
+  """Loads weights from a `.safetensors` file into a `tf.keras.Model`."""
   weights = st_numpy.load_file(safetensors_path)
   model_lib.load_model_weights_dict(model, weights)
   return weights
@@ -86,15 +69,7 @@ def export_saved_model(
     model: tf.keras.Model,
     export_dir: str,
 ) -> str:
-  """Exports a `tf.keras.Model` to TensorFlow SavedModel format.
-
-  Args:
-    model: Trained `tf.keras.Model`.
-    export_dir: Target directory for `saved_model.pb` and `variables/`.
-
-  Returns:
-    The written `export_dir`.
-  """
+  """Exports a `tf.keras.Model` to TensorFlow SavedModel format."""
   os.makedirs(export_dir, exist_ok=True)
   tf.saved_model.save(model, export_dir)
   return export_dir
@@ -105,17 +80,7 @@ def export_tflite_models(
     output_dir: str,
     sequence_length: int = 320,
 ) -> Dict[str, Any]:
-  """Exports FP32 and INT8 TFLite models and verifies with `Interpreter`.
-
-  Args:
-    model: Trained `tf.keras.Model` (WaveNet coder or speaker verifier).
-    output_dir: Directory where `model_fp32.tflite` and `model_int8.tflite`
-      will be saved.
-    sequence_length: Fixed sequence length for static TFLite input signature.
-
-  Returns:
-    Dictionary containing file paths, byte sizes, and verification results.
-  """
+  """Exports FP32 and INT8 TFLite models and verifies with `Interpreter`."""
   os.makedirs(output_dir, exist_ok=True)
   inputs = model.inputs
   if len(inputs) == 2:
@@ -124,9 +89,9 @@ def export_tflite_models(
     @tf.function(
         input_signature=[
             tf.TensorSpec(
-                shape=[1, sequence_length, 1],
-                dtype=tf.float32,
-                name="prev_samples",
+                shape=[1, sequence_length],
+                dtype=tf.int32,
+                name="prev_indices",
             ),
             tf.TensorSpec(
                 shape=[1, sequence_length, cond_dim],
@@ -136,19 +101,17 @@ def export_tflite_models(
         ]
     )
     def serve_fn(
-        prev_samples: tf.Tensor, conditioning: tf.Tensor
+        prev_indices: tf.Tensor, conditioning: tf.Tensor
     ) -> tf.Tensor:
-      return model([prev_samples, conditioning], training=False)
+      return model([prev_indices, conditioning], training=False)
 
     concrete_fn = serve_fn.get_concrete_function()
   else:
-    feat_dim = int(inputs[0].shape[-1])
-    # Check whether model contains recurrent layers (e.g. speaker verifier)
     has_lstm = any(
         isinstance(lyr, tf.keras.layers.LSTM) for lyr in model.layers
     )
     if has_lstm:
-      # Unroll LSTM cells over a static sequence window for pure TFLITE_BUILTINS
+      feat_dim = int(inputs[0].shape[-1])
       seq_len = min(sequence_length, 40)
       unrolled_in = tf.keras.Input(
           batch_shape=(1, seq_len, feat_dim),
@@ -170,8 +133,10 @@ def export_tflite_models(
           u_lstm.set_weights(layer.get_weights())
         elif layer.name.startswith("lstm_proj_"):
           h = layer(h)
-      last_f = model.get_layer("last_frame")(h)
-      out_t = model.get_layer("l2_normalized_embedding")(last_f)
+      pooled = tf.keras.layers.GlobalAveragePooling1D(
+          name="temporal_mean_pool"
+      )(h)
+      out_t = model.get_layer("l2_normalized_embedding")(pooled)
       static_model = tf.keras.Model(inputs=unrolled_in, outputs=out_t)
 
       @tf.function(
@@ -192,14 +157,14 @@ def export_tflite_models(
       @tf.function(
           input_signature=[
               tf.TensorSpec(
-                  shape=[1, sequence_length, feat_dim],
-                  dtype=tf.float32,
-                  name="prev_samples",
+                  shape=[1, sequence_length],
+                  dtype=tf.int32,
+                  name="prev_indices",
               )
           ]
       )
-      def serve_single(prev_samples: tf.Tensor) -> tf.Tensor:
-        return model(prev_samples, training=False)
+      def serve_single(prev_indices: tf.Tensor) -> tf.Tensor:
+        return model(prev_indices, training=False)
 
       concrete_fn = serve_single.get_concrete_function()
 
@@ -234,14 +199,7 @@ def export_tflite_models(
 
 
 def verify_tflite_model(tflite_path: str) -> Dict[str, Any]:
-  """Runs `tf.lite.Interpreter` verification on an exported `.tflite` file.
-
-  Args:
-    tflite_path: Path to `.tflite` model file.
-
-  Returns:
-    Dictionary with `"verified"` boolean and `"output_shape"`.
-  """
+  """Runs `tf.lite.Interpreter` verification on an exported `.tflite` file."""
   interpreter = tf.lite.Interpreter(model_path=tflite_path)
   interpreter.allocate_tensors()
   input_details = interpreter.get_input_details()
@@ -250,7 +208,11 @@ def verify_tflite_model(tflite_path: str) -> Dict[str, Any]:
   rng = np.random.default_rng(0)
   for detail in input_details:
     shape = [int(d) for d in detail["shape"]]
-    dummy = rng.normal(0.0, 0.2, size=shape).astype(detail["dtype"])
+    dtype = detail["dtype"]
+    if np.issubdtype(dtype, np.integer):
+      dummy = rng.integers(0, 256, size=shape).astype(dtype)
+    else:
+      dummy = rng.normal(0.0, 0.2, size=shape).astype(dtype)
     interpreter.set_tensor(detail["index"], dummy)
 
   interpreter.invoke()
@@ -263,20 +225,16 @@ def verify_tflite_model(tflite_path: str) -> Dict[str, Any]:
 
 
 def quantize_tensor_q4_k_m(data: np.ndarray) -> bytes:
-  """Quantizes a float32 array into 256-element `Q4_K_M` super-blocks (144 B).
+  """Quantizes float32 data into official ggml `block_q4_K` super-blocks.
 
-  Each 256-element super-block consists of:
+  Matches `ggml-quants.c` (`QK_K = 256`, 144 bytes per super-block):
     - `d`: FP16 super-block scale (2 bytes)
     - `dmin`: FP16 super-block min scale (2 bytes)
-    - `scales`: 12 bytes of packed 6-bit sub-block scales & mins for 8 blocks
-      of 32 weights
-    - `qs`: 128 bytes of packed 4-bit unsigned quantized weights (2 per byte)
-
-  Args:
-    data: Float32 NumPy array whose total element count is a multiple of 256.
-
-  Returns:
-    Packed bytes of length `(data.size // 256) * 144`.
+    - `scales[12]`: packed 6-bit scales and mins for 8 sub-blocks of 32 weights
+      matching `get_scale_min_k4`
+    - `qs[128]`: 4 chunks of 32 bytes; for chunk `c in 0..3`, low nibbles hold
+      sub-block `2*c` (32 weights) and high nibbles hold sub-block `2*c + 1`
+      (32 weights).
   """
   flat = np.asarray(data, dtype=np.float32).reshape(-1)
   if flat.size % 256 != 0:
@@ -298,35 +256,78 @@ def quantize_tensor_q4_k_m(data: np.ndarray) -> bytes:
     q_scales = np.clip(np.round(sub_scales / d), 0, 63).astype(np.uint8)
     q_mins = np.clip(np.round(mins / dmin), 0, 63).astype(np.uint8)
 
-    # Pack 8 6-bit scales and 8 6-bit mins into 12 bytes
+    # Pack 8 6-bit scales and 8 6-bit mins matching ggml get_scale_min_k4
     scales_bytes = bytearray(12)
     for j in range(4):
       scales_bytes[j] = int(q_scales[j] & 0x3F) | int(
-          (q_scales[j + 4] & 0x30) << 2
+          ((q_scales[j + 4] >> 4) & 0x03) << 6
       )
       scales_bytes[j + 4] = int(q_mins[j] & 0x3F) | int(
-          (q_mins[j + 4] & 0x30) << 2
+          ((q_mins[j + 4] >> 4) & 0x03) << 6
       )
       scales_bytes[j + 8] = int(q_scales[j + 4] & 0x0F) | int(
           (q_mins[j + 4] & 0x0F) << 4
       )
 
-    eff_scales = q_scales.astype(np.float32) * d
-    eff_mins = q_mins.astype(np.float32) * dmin
+    d_f16 = float(np.float16(d))
+    dmin_f16 = float(np.float16(dmin))
+    eff_scales = q_scales.astype(np.float32) * d_f16
+    eff_mins = q_mins.astype(np.float32) * dmin_f16
     denom = np.where(eff_scales > 1e-12, eff_scales, 1.0)[:, np.newaxis]
     q_vals = np.clip(
         np.round((sub + eff_mins[:, np.newaxis]) / denom), 0, 15
     ).astype(np.uint8)  # (8, 32)
 
-    qs_flat = q_vals.reshape(-1)
-    low_nibbles = qs_flat[0::2] & 0x0F
-    high_nibbles = (qs_flat[1::2] & 0x0F) << 4
-    qs_packed = (low_nibbles | high_nibbles).tobytes()
+    # Official ggml block_q4_K nibble layout: 4 chunks of 32 bytes
+    qs_bytes = bytearray(128)
+    for chunk in range(4):
+      lo = q_vals[2 * chunk] & 0x0F
+      hi = (q_vals[2 * chunk + 1] & 0x0F) << 4
+      qs_bytes[chunk * 32:(chunk + 1) * 32] = (lo | hi).tobytes()
 
     header = struct.pack("<ee", np.float16(d), np.float16(dmin))
-    out_chunks.append(header + bytes(scales_bytes) + qs_packed)
+    out_chunks.append(header + bytes(scales_bytes) + bytes(qs_bytes))
 
   return b"".join(out_chunks)
+
+
+def dequantize_tensor_q4_k_m(raw_bytes: bytes, num_elements: int) -> np.ndarray:
+  """Dequantizes official ggml `block_q4_K` bytes back to float32."""
+  if num_elements % 256 != 0:
+    raise ValueError(f"Expected multiple of 256 elements, got {num_elements}")
+  num_sb = num_elements // 256
+  if len(raw_bytes) < num_sb * 144:
+    raise ValueError("Truncated Q4_K_M buffer.")
+
+  out = np.zeros((num_sb, 8, 32), dtype=np.float32)
+  for sb in range(num_sb):
+    off = sb * 144
+    d_val, dmin_val = struct.unpack("<ee", raw_bytes[off:off + 4])
+    d_f = float(d_val)
+    dmin_f = float(dmin_val)
+    sc = raw_bytes[off + 4:off + 16]
+    qs = np.frombuffer(raw_bytes[off + 16:off + 144], dtype=np.uint8)
+
+    scales = np.zeros(8, dtype=np.float32)
+    mins = np.zeros(8, dtype=np.float32)
+    for j in range(4):
+      scales[j] = float(sc[j] & 63)
+      mins[j] = float(sc[j + 4] & 63)
+    for j in range(4, 8):
+      scales[j] = float((sc[j + 4] & 0x0F) | ((sc[j - 4] >> 6) << 4))
+      mins[j] = float((sc[j + 4] >> 4) | ((sc[j] >> 6) << 4))
+
+    for chunk in range(4):
+      q_chunk = qs[chunk * 32:(chunk + 1) * 32]
+      lo = (q_chunk & 0x0F).astype(np.float32)
+      hi = (q_chunk >> 4).astype(np.float32)
+      out[sb, 2 * chunk] = (
+          d_f * scales[2 * chunk] * lo - dmin_f * mins[2 * chunk]
+      )
+      out[sb, 2 * chunk + 1] = (
+          d_f * scales[2 * chunk + 1] * hi - dmin_f * mins[2 * chunk + 1]
+      )
+  return out.reshape(num_elements)
 
 
 def _pack_gguf_string(text: str) -> bytes:
@@ -341,18 +342,7 @@ def export_gguf(
     architecture: str = "wavenet_coder",
     extra_metadata: Optional[Dict[str, str]] = None,
 ) -> str:
-  """Exports a `tf.keras.Model` to GGUF v3 format (`f16` or `q4_k_m`).
-
-  Args:
-    model: Trained `tf.keras.Model`.
-    output_path: Destination `.gguf` file path.
-    quantization: `"f16"`, `"f32"`, or `"q4_k_m"`.
-    architecture: Model architecture tag stored in `general.architecture`.
-    extra_metadata: Optional key-value metadata strings.
-
-  Returns:
-    The written `output_path`.
-  """
+  """Exports a `tf.keras.Model` to GGUF v3 format (`f16` or `q4_k_m`)."""
   os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
   weights = model_lib.extract_model_weights_dict(model)
 
@@ -397,7 +387,6 @@ def export_gguf(
     info.extend(struct.pack("<Q", current_offset))
     tensor_infos.append(bytes(info))
 
-    # Align payload to 32-byte boundary
     pad_len = (32 - (len(payload) % 32)) % 32
     padded_payload = payload + (b"\x00" * pad_len)
     tensor_payloads.append(padded_payload)
@@ -429,15 +418,7 @@ def export_gguf(
 
 
 def inspect_gguf_header(gguf_path: str) -> Dict[str, Any]:
-  """Reads and validates the header and metadata of a `.gguf` file.
-
-  Args:
-    gguf_path: Path to `.gguf` file.
-
-  Returns:
-    Dictionary containing `"version"`, `"tensor_count"`, `"kv_count"`, and
-    `"metadata"`.
-  """
+  """Reads and validates the header and metadata of a `.gguf` file."""
   with open(gguf_path, "rb") as f:
     magic = f.read(4)
     if magic != GGUF_MAGIC:
@@ -472,17 +453,7 @@ def export_all_formats(
     output_dir: str,
     sequence_length: int = 320,
 ) -> Dict[str, Any]:
-  """Exports a model to SafeTensors, SavedModel, TFLite (FP32/INT8), and GGUF.
-
-  Args:
-    model: Trained `tf.keras.Model`.
-    config_dict: Serializable configuration dictionary saved to `config.json`.
-    output_dir: Target model release directory.
-    sequence_length: Sequence length used for static TFLite signature tracing.
-
-  Returns:
-    Summary dictionary of all exported artifacts and verification statuses.
-  """
+  """Exports a model to SafeTensors, SavedModel, TFLite, and GGUF formats."""
   os.makedirs(output_dir, exist_ok=True)
   config_path = os.path.join(output_dir, "config.json")
   with open(config_path, "w", encoding="utf-8") as f:

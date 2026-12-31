@@ -1,5 +1,5 @@
 {
-  "model_name": "wavenet_speaker_verifier_mulaw",
+  "model_name": "wavenet_speaker_verifier_coded",
   "sample_rate": 16000,
   "frame_length_ms": 25.0,
   "frame_step_ms": 10.0,
@@ -10,6 +10,6 @@
   "normalize_l2": true,
   "ge2e_init_w": 10.0,
   "ge2e_init_b": -5.0,
-  "learning_rate": 0.005,
+  "learning_rate": 0.001,
   "seed": 42
 }

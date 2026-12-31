@@ -75,15 +75,82 @@ def parse_args() -> argparse.Namespace:
       "--model_dir",
       type=str,
       default="",
-      help="Optional path to pretrained model directory.",
+      help=(
+          "Optional path to pretrained model directory (or parent directory "
+          "containing model subdirs when --mode=hybrid)."
+      ),
+  )
+  parser.add_argument(
+      "--waveform_model_dir",
+      type=str,
+      default="",
+      help="Optional path to WW model directory for --mode=hybrid.",
+  )
+  parser.add_argument(
+      "--parametric_model_dir",
+      type=str,
+      default="",
+      help="Optional path to WP model directory for --mode=hybrid.",
   )
   parser.add_argument(
       "--temperature",
       type=float,
-      default=0.70,
-      help="Sampling temperature for parametric synthesis.",
+      default=0.85,
+      help="Sampling temperature for autoregressive parametric synthesis.",
+  )
+  parser.add_argument(
+      "--max_seconds",
+      type=float,
+      default=None,
+      help="Optional maximum audio duration in seconds (default: full audio).",
   )
   return parser.parse_args()
+
+
+def _load_waveform_codec(model_dir: str) -> inference.WaveNetWaveformCodec:
+  if model_dir and os.path.exists(
+      os.path.join(model_dir, "model.safetensors")
+  ):
+    return inference.WaveNetWaveformCodec.from_pretrained(model_dir)
+  return inference.WaveNetWaveformCodec()
+
+
+def _load_parametric_codec(
+    model_dir: str,
+) -> inference.WaveNetParametricCodec:
+  if model_dir and os.path.exists(
+      os.path.join(model_dir, "model.safetensors")
+  ):
+    return inference.WaveNetParametricCodec.from_pretrained(model_dir)
+  return inference.WaveNetParametricCodec()
+
+
+def _load_hybrid_codec(
+    args: argparse.Namespace,
+) -> inference.HybridModeSwitchingCodec:
+  ww_dir = args.waveform_model_dir
+  wp_dir = args.parametric_model_dir
+  if not ww_dir and args.model_dir:
+    cand = os.path.join(args.model_dir, "wavenet_waveform_coder")
+    if os.path.exists(os.path.join(cand, "model.safetensors")):
+      ww_dir = cand
+  if not wp_dir and args.model_dir:
+    for sub in (
+        "wavenet_parametric_2400_speaker_overlapping",
+        "wavenet_parametric_2400_speaker_independent",
+    ):
+      cand = os.path.join(args.model_dir, sub)
+      if os.path.exists(os.path.join(cand, "model.safetensors")):
+        wp_dir = cand
+        break
+    if not wp_dir and os.path.exists(
+        os.path.join(args.model_dir, "model.safetensors")
+    ):
+      wp_dir = args.model_dir
+  return inference.HybridModeSwitchingCodec(
+      waveform_codec=_load_waveform_codec(ww_dir),
+      parametric_codec=_load_parametric_codec(wp_dir),
+  )
 
 
 def main() -> None:
@@ -97,49 +164,49 @@ def main() -> None:
       raise ValueError("--output_wav is required when --action=decode.")
     with open(args.bitstream, "rb") as bf:
       raw_bytes = bf.read()
-    if args.model_dir and os.path.exists(args.model_dir):
-      codec = inference.WaveNetParametricCodec.from_pretrained(args.model_dir)
+    if args.mode == "waveform":
+      codec = _load_waveform_codec(args.model_dir)
+      dec = codec.decode_bitstream(raw_bytes)
+      rec = dec["reconstructed_waveform"]
+      summary = {
+          "action": "decode",
+          "mode": "waveform",
+          "bitstream_bytes": len(raw_bytes),
+          "output_samples": int(rec.size),
+      }
     else:
-      codec = inference.WaveNetParametricCodec()
-    dec = codec.decode_bitstream(raw_bytes, temperature=args.temperature)
-    rec = dec["reconstructed_waveform"]
+      codec = _load_parametric_codec(args.model_dir)
+      dec = codec.decode_bitstream(raw_bytes, temperature=args.temperature)
+      rec = dec["reconstructed_waveform"]
+      summary = {
+          "action": "decode",
+          "mode": "parametric",
+          "bitstream_bytes": len(raw_bytes),
+          "output_samples": int(rec.size),
+          "bitrate_kbps": 2.4,
+      }
     os.makedirs(
         os.path.dirname(os.path.abspath(args.output_wav)), exist_ok=True
     )
     sf.write(args.output_wav, rec, 16000)
-    summary = {
-        "action": "decode",
-        "mode": "parametric",
-        "bitstream_bytes": len(raw_bytes),
-        "output_samples": int(rec.size),
-        "bitrate_kbps": 2.4,
-    }
     print(json.dumps(summary, indent=2))
     return
 
   if not args.input_wav:
     raise ValueError("--input_wav is required for encode or roundtrip.")
-  wav = dataset.load_audio_16k(args.input_wav, max_seconds=3.0)
+  wav = dataset.load_audio_16k(args.input_wav, max_seconds=args.max_seconds)
   n_frames = max(1, wav.size // 160)
-  wav = wav[: n_frames * 160]
+  wav = wav[:n_frames * 160]
 
   if args.action == "encode":
     if not args.bitstream:
       raise ValueError("--bitstream (.bin) is required when --action=encode.")
     if args.mode == "waveform":
-      if args.model_dir and os.path.exists(args.model_dir):
-        codec = inference.WaveNetWaveformCodec.from_pretrained(args.model_dir)
-      else:
-        codec = inference.WaveNetWaveformCodec()
-      res = codec.encode_and_decode(wav, run_arithmetic_coder=True)
-      bs = res["bitstream"]
+      codec = _load_waveform_codec(args.model_dir)
+      bs = codec.encode_bitstream(wav)
     else:
-      if args.model_dir and os.path.exists(args.model_dir):
-        codec = inference.WaveNetParametricCodec.from_pretrained(args.model_dir)
-      else:
-        codec = inference.WaveNetParametricCodec()
-      enc = codec.encode(wav)
-      bs = enc["bitstream"]
+      codec = _load_parametric_codec(args.model_dir)
+      bs = codec.encode(wav)["bitstream"]
     os.makedirs(
         os.path.dirname(os.path.abspath(args.bitstream)), exist_ok=True
     )
@@ -155,10 +222,7 @@ def main() -> None:
     return
 
   if args.mode == "waveform":
-    if args.model_dir and os.path.exists(args.model_dir):
-      codec = inference.WaveNetWaveformCodec.from_pretrained(args.model_dir)
-    else:
-      codec = inference.WaveNetWaveformCodec()
+    codec = _load_waveform_codec(args.model_dir)
     result = codec.encode_and_decode(wav, run_arithmetic_coder=True)
     rec = result["reconstructed_waveform"]
     summary = {
@@ -167,10 +231,9 @@ def main() -> None:
         "lossless_exact_match": result["lossless_exact_match"],
         "pesq_wb_mos_lqo": evaluation.compute_pesq_wb_mos_lqo(wav, rec),
         "stoi": evaluation.compute_stoi(wav, rec),
-        "objective_mos_lqo": evaluation.compute_objective_mos_lqo(wav, rec),
     }
   elif args.mode == "hybrid":
-    codec = inference.HybridModeSwitchingCodec()
+    codec = _load_hybrid_codec(args)
     result = codec.encode_and_decode(wav, temperature=args.temperature)
     rec = result["reconstructed_waveform"]
     summary = {
@@ -179,13 +242,9 @@ def main() -> None:
         "waveform_frame_fraction": result["waveform_frame_fraction"],
         "pesq_wb_mos_lqo": evaluation.compute_pesq_wb_mos_lqo(wav, rec),
         "stoi": evaluation.compute_stoi(wav, rec),
-        "objective_mos_lqo": evaluation.compute_objective_mos_lqo(wav, rec),
     }
   else:
-    if args.model_dir and os.path.exists(args.model_dir):
-      codec = inference.WaveNetParametricCodec.from_pretrained(args.model_dir)
-    else:
-      codec = inference.WaveNetParametricCodec()
+    codec = _load_parametric_codec(args.model_dir)
     result = codec.encode_and_decode(wav, temperature=args.temperature)
     rec = result["reconstructed_waveform"]
     summary = {
@@ -194,7 +253,6 @@ def main() -> None:
         "conditional_rate_metrics": result["conditional_rate_metrics"],
         "pesq_wb_mos_lqo": evaluation.compute_pesq_wb_mos_lqo(wav, rec),
         "stoi": evaluation.compute_stoi(wav, rec),
-        "objective_mos_lqo": evaluation.compute_objective_mos_lqo(wav, rec),
         "mcd_db": evaluation.compute_mel_cepstral_distortion_db(wav, rec),
         "lsd_db": evaluation.compute_log_spectral_distance_db(wav, rec),
         "high_band_energy_ratio_percent": (

@@ -1,0 +1,51 @@
+{
+  "model_name": "wavenet_speaker_verifier_coded",
+  "domain": "coded",
+  "training_split": "strictly_speaker_disjoint_zero_eval_speakers",
+  "num_disjoint_speakers": 194,
+  "num_train_utterances": 1940,
+  "optimizer": "AdamW (cosine decay 1.5e-3 -> 5e-5, wd 1e-4, EMA 0.995)",
+  "total_steps": 3000,
+  "weight_audit": {
+    "num_tensors": 15,
+    "total_parameters": 308928,
+    "nonzero_percent": 100.0
+  },
+  "history": [
+    {
+      "step": 1,
+      "ge2e_loss": 3.6825,
+      "elapsed_sec": 0.3
+    },
+    {
+      "step": 500,
+      "ge2e_loss": 1.192,
+      "elapsed_sec": 12.5
+    },
+    {
+      "step": 1000,
+      "ge2e_loss": 0.1218,
+      "elapsed_sec": 29.4
+    },
+    {
+      "step": 1500,
+      "ge2e_loss": 0.0251,
+      "elapsed_sec": 46.2
+    },
+    {
+      "step": 2000,
+      "ge2e_loss": 0.0144,
+      "elapsed_sec": 62.7
+    },
+    {
+      "step": 2500,
+      "ge2e_loss": 0.0109,
+      "elapsed_sec": 80.0
+    },
+    {
+      "step": 3000,
+      "ge2e_loss": 0.0095,
+      "elapsed_sec": 97.0
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "model_name": "wavenet_speaker_verifier_mulaw",
+  "domain": "mulaw",
+  "training_split": "strictly_speaker_disjoint_zero_eval_speakers",
+  "num_disjoint_speakers": 194,
+  "num_train_utterances": 6008,
+  "optimizer": "AdamW (cosine decay 1.5e-3 -> 5e-5, wd 1e-4, EMA 0.995)",
+  "total_steps": 3000,
+  "weight_audit": {
+    "num_tensors": 15,
+    "total_parameters": 308928,
+    "nonzero_percent": 100.0
+  },
+  "history": [
+    {
+      "step": 1,
+      "ge2e_loss": 3.6435,
+      "elapsed_sec": 4.1
+    },
+    {
+      "step": 500,
+      "ge2e_loss": 1.502,
+      "elapsed_sec": 16.3
+    },
+    {
+      "step": 1000,
+      "ge2e_loss": 0.5255,
+      "elapsed_sec": 36.1
+    },
+    {
+      "step": 1500,
+      "ge2e_loss": 0.2049,
+      "elapsed_sec": 54.5
+    },
+    {
+      "step": 2000,
+      "ge2e_loss": 0.0857,
+      "elapsed_sec": 72.9
+    },
+    {
+      "step": 2500,
+      "ge2e_loss": 0.0494,
+      "elapsed_sec": 91.3
+    },
+    {
+      "step": 3000,
+      "ge2e_loss": 0.0377,
+      "elapsed_sec": 109.2
+    }
+  ]
+}

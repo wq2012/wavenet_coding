@@ -9,4 +9,4 @@ projection_dim: 64
 normalize_l2: true
 ge2e_init_w: 10.0
 ge2e_init_b: -5.0
-learning_rate: 0.005
+learning_rate: 0.001
